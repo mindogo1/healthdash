@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+- New app for Android and iPhone that works without a connection. Log, edit and delete offline; it syncs both ways as
+  soon as it reaches HealthDash. Connect it under Settings → Phone app
+- If something was changed in two places, the newest change is kept
+
 ## 2.0.1
 
 - Corrected the Samsung Health steps: HC Webhook costs money in the Play Store and is free from GitHub

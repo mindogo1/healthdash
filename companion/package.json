@@ -1,0 +1,27 @@
+{
+  "name": "healthdash-companion",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "HealthDash for Android and iPhone, with offline logging and two-way sync",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test \"test/*.test.js\"",
+    "sync": "npm run build && cap sync"
+  },
+  "dependencies": {
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/network": "^9.0.3",
+    "@capacitor/preferences": "^9.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,4 +1,4 @@
-import { h, s, $, api, setPerson, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
+import { h, s, $, api, platform, setPerson, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
 import { chart, byWeek, ring, heatmap, hideTip, spark } from './charts.js';
 import * as F from './forms.js';
 import { nutrition } from './nutrition.js';
@@ -24,6 +24,7 @@ function route() {
 const go = (page, params = {}) => { location.hash = `/${page}?${new URLSearchParams(params)}`; };
 
 async function render() {
+  Object.assign(platform, { render, reload });
   const [name, params] = route(), mine = ++loads;
   $('nav').replaceChildren(h('div', { class: 'brand' }, 'HealthDash'), ...Object.entries(PAGES).map(([k, p]) =>
     h('a', { href: `#/${k}`, 'aria-current': k === name && 'page' }, icon(p[1]), p[0])));
@@ -51,6 +52,7 @@ function signIn(setup) {
   ctx = null; F.close();
   document.body.classList.add('out');
   delete main.dataset.page;
+  if (platform.pairing) return main.replaceChildren(platform.pairing(reload));
   main.replaceChildren(h('section', { class: 'card welcome' }, h('h1', {}, setup ? 'Welcome to HealthDash' : 'HealthDash'),
     h('p', { class: 'muted' }, setup ? 'Create your account. It is stored only here, and it can add accounts for other people.' : 'Sign in to see your data.'), F.signInForm(reload, setup)));
   main.querySelector('input').focus();
@@ -71,7 +73,7 @@ function personMenu() {
 async function act(path, method, data) { try { await api(path, method, data); } catch (e) { toast(e.message); } render(); }
 
 const head = (title, ...right) => h('div', { class: 'head' }, h('h1', {}, title), right,
-  h('button', { class: 'person', 'aria-label': `${ctx.name}: switch person or sign out`, title: ctx.name, onclick: personMenu }, [...ctx.name][0].toUpperCase()));
+  h('button', { class: 'person', 'aria-label': `${ctx.name}: switch person or sign out`, title: ctx.name, onclick: () => platform.menu ? platform.menu(reload) : personMenu() }, [...ctx.name][0].toUpperCase()));
 const card = (title, actions, ...body) => h('section', { class: 'card' }, h('header', {}, h('h2', {}, title), actions), body);
 const segment = (label, options, value, pick) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([v, text]) =>
   h('button', { 'aria-pressed': String(v === value), onclick: () => pick(v) }, text)));
@@ -137,7 +139,7 @@ async function today(params) {
         m.sleep && d.sleep.length > 0 && card('Sleep log', null, h('div', {}, d.sleep.map(q => entry(`${clockTime(q.start_ts)} to ${clockTime(q.end_ts)}`, mins((q.end_ts - q.start_ts) / 60), q, 'sleep'))))))];
 }
 
-const entry = (title, sub, row, table, edit) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'muted small' }, sub, row.source !== 'manual' && `, ${F.SOURCES[row.source]}`)),
+const entry = (title, sub, row, table, edit) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'muted small' }, sub, row.source !== 'manual' && `, ${F.SOURCES[row.source]}`, row.waiting && ', waiting to sync')),
   edit && row.source === 'manual' && h('button', { class: 'btn quiet', 'aria-label': `Edit ${title}`, onclick: edit }, 'Edit'),
   h('button', { class: 'btn quiet danger', 'aria-label': `Delete ${title}`, onclick: () => act(`${table}/${row.id}`, 'DELETE') }, 'Delete'));
 
@@ -168,7 +170,7 @@ function habitRow(q, day) {
 }
 
 function activityRow(a) {
-  const facts = [mins(a.duration_s / 60), F.distance(a), F.pace(a), a.volume_kg && `${n(a.volume_kg)} kg lifted`, a.avg_hr && `${n(a.avg_hr)} bpm`].filter(Boolean).join(', ');
+  const facts = [mins(a.duration_s / 60), F.distance(a), F.pace(a), a.volume_kg && `${n(a.volume_kg)} kg lifted`, a.avg_hr && `${n(a.avg_hr)} bpm`, a.waiting && 'waiting to sync'].filter(Boolean).join(', ');
   return h('button', { class: 'item', onclick: () => F.showActivity(ctx, a.id, render).catch(e => toast(e.message)) },
     h('div', { class: 'grow' }, h('div', { class: 'title' }, a.title), h('div', { class: 'muted small' }, facts)), a.title !== ctx.types[a.type] && h('span', { class: 'badge' }, ctx.types[a.type]));
 }
@@ -414,7 +416,7 @@ async function settings() {
       h('ol', { class: 'how' }, h('li', {}, 'In Samsung Health, open Settings, then Health Connect, and allow all data.'),
         h('li', {}, 'Install the open-source app HC Webhook and grant its permissions. It is free as an APK from GitHub (mcnaveen/health-connect-webhook, under Releases) and paid in the Play Store.'),
         h('li', {}, 'In its Webhooks screen, choose Scan QR code and scan this:')),
-      /\/\/(localhost|127\.|\[::1)/.test(phone.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. Enter this computer’s network address below, for example http://192.168.1.20:8098, and then scan.'),
+      local(phone.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. Enter this computer’s network address below, for example http://192.168.1.20:8098, and then scan.'),
       h('img', { class: 'qr', src: `api/phone/qr.svg?${Date.now()}`, alt: 'QR code with the webhook address', width: 250, height: 250 }),
       h('div', { class: 'f' }, 'Or enter this address', h('code', {}, phone.url)),
       h('p', { class: 'muted small' }, 'Treat the code and the address like a password: whoever has them can add data to your profile.'),
@@ -450,16 +452,35 @@ async function settings() {
       h('button', { class: 'btn quiet', 'aria-label': `Set password for ${p.name}`, onclick: () => F.personForm(reload, p) }, 'Set password'),
       h('button', { class: 'btn quiet danger', 'aria-label': `Remove ${p.name}`, onclick: () => confirm(`Remove ${p.name} and delete all of their health data? This cannot be undone.`) && act(`people/${p.id}`, 'DELETE') }, 'Remove')))));
 
+  const goalCard = card('Daily goals', null, F.form({ button: 'Save goals', save: v => put('Goals saved')({ goals: v }), parts: [goal('steps', 'Steps'), goal('active_min', 'Workout minutes'), goal('sleep_h', 'Sleep (hours)'), goal('water_ml', 'Water (ml)'),
+          goal('kcal', 'Calories eaten (kcal)'), goal('protein', 'Protein (g)'), goal('carbs', 'Carbs (g), optional'), goal('fat', 'Fat (g), optional'), goal('weight', 'Target weight (kg), optional')] }));
+  const trackCard = card('What to track', null, h('p', { class: 'muted' }, 'Turned off parts are hidden. Their data is kept.'), Object.entries(names).map(([k, label]) => h('label', { class: 'switch' },
+          h('input', { type: 'checkbox', checked: m[k], onchange: e => put('Saved')({ modules: { ...m, [k]: e.target.checked } }).catch(x => toast(x.message)) }), label)));
+  const phones = card('Phone app', h('button', { class: 'btn quiet', onclick: () => connectPhone().catch(e => toast(e.message)) }, 'Connect a phone'),
+    h('p', { class: 'muted' }, 'The HealthDash app for Android and iPhone works without a connection and syncs when it can reach this server.'),
+    h('div', { class: 'pad' }, ctx.phones.map(p => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, p.device), h('div', { class: 'muted small' }, `Last synced ${ago(p.seen)}`)),
+      h('button', { class: 'btn quiet danger', 'aria-label': `Disconnect ${p.device}`, onclick: () => confirm(`Disconnect ${p.device}? Entries it has not sent yet stay on that phone.`) && act(`phones/${p.id}`, 'DELETE') }, 'Disconnect')))));
+  if (platform.api) return [head('Settings'), h('div', { class: 'cols' }, h('div', { class: 'stack' }, goalCard, trackCard), h('div', { class: 'stack' }, hevyCard,
+    h('p', { class: 'muted small' }, 'Changing settings needs a connection. People, passwords and connections are managed in HealthDash in a browser.')))];
+
   return [head('Settings', h('span', { class: 'muted small' }, `${ctx.name}, version ${ctx.version}`)),
     h('div', { class: 'cols' },
       h('div', { class: 'stack' }, phoneCard, hevyCard),
       h('div', { class: 'stack' },
-        card('Daily goals', null, F.form({ button: 'Save goals', save: v => put('Goals saved')({ goals: v }), parts: [goal('steps', 'Steps'), goal('active_min', 'Workout minutes'), goal('sleep_h', 'Sleep (hours)'), goal('water_ml', 'Water (ml)'),
-          goal('kcal', 'Calories eaten (kcal)'), goal('protein', 'Protein (g)'), goal('carbs', 'Carbs (g), optional'), goal('fat', 'Fat (g), optional'), goal('weight', 'Target weight (kg), optional')] })),
-        card('What to track', null, h('p', { class: 'muted' }, 'Turned off parts are hidden. Their data is kept.'), Object.entries(names).map(([k, label]) => h('label', { class: 'switch' },
-          h('input', { type: 'checkbox', checked: m[k], onchange: e => put('Saved')({ modules: { ...m, [k]: e.target.checked } }).catch(x => toast(x.message)) }), label))),
-        account, people, hassCard))];
+        goalCard, trackCard, account, people, phones, hassCard))];
 }
+
+async function connectPhone() {
+  const p = await api('phones', 'POST');
+  F.open('Connect a phone', h('div', { class: 'stack pad' },
+    h('ol', { class: 'how' }, h('li', {}, 'Install the HealthDash app on the phone.'), h('li', {}, 'Scan this with the phone’s camera and tap Open in the app. Or open the app yourself and enter the address and code.')),
+    local(p.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. First correct the address under Samsung Health in Settings.'),
+    h('img', { class: 'qr', src: `api/phones/qr.svg?code=${p.code}`, alt: 'QR code that connects the app', width: 250, height: 250 }),
+    h('div', { class: 'f' }, 'Address', h('code', {}, p.base)), h('div', { class: 'f' }, 'Code', h('code', { class: 'big' }, p.code)),
+    h('p', { class: 'muted small' }, `The code works once, for ${p.minutes} minutes.`),
+    h('div', {}, h('a', { class: 'btn', href: p.link }, 'Open in the app on this device'))));
+}
+const local = url => /\/\/(localhost|127\.|\[::1)/.test(url);
 
 addEventListener('hashchange', () => { F.close(); render(); });
 // Coming back to an open tab: show fresh data, unless something is being typed.

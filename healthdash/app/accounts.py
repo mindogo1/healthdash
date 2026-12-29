@@ -24,6 +24,8 @@ HA_APP = bool(os.environ.get("SUPERVISOR_TOKEN"))
 _NOBODY = generate_password_hash(secrets.token_hex())
 _failed, _failed_lock = {}, threading.Lock()
 TRIES, WINDOW = 10, 300
+CODE_LETTERS, CODE_MINUTES = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", 10  # nothing that is easily misread
+_codes = {}
 
 
 class Refused(Exception):
@@ -65,9 +67,9 @@ def set_password(con, uid, login, password, keep=None):
     con.execute("DELETE FROM sessions WHERE user_id=? AND hash IS NOT ?", (uid, _hash(keep) if keep else None))
 
 
-def verify(login, password, address):
-    """The matching user, or Refused. Slows down guessing."""
-    key, now = (address, login.lower()), time.time()
+def _count_try(key):
+    """Refuses after too many; call _forget_tries when it was right after all."""
+    now = time.time()
     with _failed_lock:
         for k in [k for k, times in _failed.items() if times[-1] < now - WINDOW]:
             del _failed[k]
@@ -75,35 +77,69 @@ def verify(login, password, address):
             raise Refused("Too many attempts. Wait five minutes and try again.")
         # Counted before the slow check, so parallel guesses do not slip through.
         _failed.setdefault(key, []).append(now)
+
+
+def _forget_tries(key):
+    with _failed_lock:
+        _failed.pop(key, None)
+
+
+def verify(login, password, address):
+    """The matching user, or Refused. Slows down guessing."""
+    key = (address, login.lower())
+    _count_try(key)
     with db.ro() as con:
         user = con.execute("SELECT * FROM users WHERE login=? COLLATE NOCASE", (login,)).fetchone()
     # Always do the same work, so timing does not tell which names exist.
     good = check_password_hash(user["password"] if user and user["password"] else _NOBODY, password[:500])
     if not (good and user):
         raise Refused("Wrong name or password.")
-    with _failed_lock:
-        _failed.pop(key, None)
+    _forget_tries(key)
     return dict(user)
 
 
-def start_session(con, uid, ha_id=None):
+def new_code(uid):
+    """A code that pairs one phone, once, within ten minutes."""
+    code, now = "".join(secrets.choice(CODE_LETTERS) for _ in range(8)), time.time()
+    with _failed_lock:
+        for old in [c for c, (owner, until) in _codes.items() if owner == uid or until < now]:
+            del _codes[old]
+        _codes[code] = (uid, now + CODE_MINUTES * 60)
+    return code
+
+
+def use_code(code, address):
+    key = (address, "pairing")
+    _count_try(key)
+    code = "".join(c for c in code.upper() if c.isalnum())
+    with _failed_lock:
+        uid, until = _codes.pop(code, (None, 0))
+    if until < time.time():
+        raise Refused("That code is wrong or has expired. Create a new one in HealthDash.")
+    _forget_tries(key)
+    return uid
+
+
+def start_session(con, uid, ha_id=None, device=None):
     """ha_id ties the session to the Home Assistant login it was opened under, so the next person on that
     browser does not inherit it."""
     token, now = secrets.token_urlsafe(32), time.time()
     con.execute("DELETE FROM sessions WHERE seen<?", (now - SESSION_DAYS * 86400,))
-    con.execute("INSERT INTO sessions VALUES (?,?,?,?)", (_hash(token), uid, ha_id, now))
+    con.execute("INSERT INTO sessions (hash,user_id,ha_id,seen,device) VALUES (?,?,?,?,?)",
+                (_hash(token), uid, ha_id, now, device))
     return token
 
 
-def by_session(token, ha_id=None):
+def by_session(token, ha_id=None, device=False):
+    """A phone's token does not work as a browser cookie, nor the other way round."""
     if not token:
         return None
     now = time.time()
     with db.ro() as con:
-        row = con.execute("SELECT u.*, s.seen FROM sessions s JOIN users u ON u.id=s.user_id "
-                          "WHERE s.hash=? AND s.ha_id IS ? AND s.seen>=?",
-                          (_hash(token), ha_id, now - SESSION_DAYS * 86400)).fetchone()
-    if row and row["seen"] < now - 86400:
+        row = con.execute("SELECT u.*, s.seen, s.device FROM sessions s JOIN users u ON u.id=s.user_id "
+                          "WHERE s.hash=? AND s.ha_id IS ? AND (s.device IS NOT NULL)=? AND s.seen>=?",
+                          (_hash(token), ha_id, device, now - SESSION_DAYS * 86400)).fetchone()
+    if row and row["seen"] < now - (600 if device else 86400):
         with db.tx() as con:
             con.execute("UPDATE sessions SET seen=? WHERE hash=?", (now, _hash(token)))
     return dict(row) if row else None

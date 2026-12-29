@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HealthDash</string>
+    <string name="title_activity_main">HealthDash</string>
+    <string name="package_name">io.github.mindogo1.healthdash</string>
+    <string name="custom_url_scheme">io.github.mindogo1.healthdash</string>
+</resources>

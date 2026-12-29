@@ -1,8 +1,9 @@
-"""HTTP. Two apps: the dashboard, and a tiny endpoint on its own port for the phone."""
+"""HTTP. Two apps: the dashboard, and a port for phones: health data in, and the companion app."""
 import hmac
 import io
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -55,6 +56,21 @@ def num(data, key, label, lo=0, hi=1e6, required=True):
     return value
 
 
+def entry_id():
+    """The companion app names its entries, so that sending one twice stores it once."""
+    own = request.headers.get("X-Entry-Id", "")
+    return f"app:{own}" if re.fullmatch(r"[0-9a-f-]{20,40}", own) else uuid.uuid4().hex
+
+
+def made_at():
+    """When a change was made. The app says how long ago, so the phone's clock does not matter."""
+    try:
+        ago = float(request.headers.get("X-Made-Ago", 0))
+    except ValueError:
+        ago = 0
+    return time.time() - (ago if 0 < ago < 1e9 else 0)
+
+
 def text(data, key, label, limit=200, required=False):
     value = str(data.get(key) or "").strip()
     if required and not value:
@@ -96,6 +112,7 @@ def harden(app):
     @app.after_request
     def headers(res):
         res.headers["X-Content-Type-Options"] = "nosniff"
+        res.headers["X-HealthDash"] = VERSION  # tells the companion app that it is really talking to us
         res.headers["Referrer-Policy"] = "no-referrer"
         res.headers["Content-Security-Policy"] = (
             "default-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -115,6 +132,16 @@ def hook_app():
     def ping():
         return jsonify(status="ok")
 
+    # What the QR code for the companion app opens: many cameras follow only web links, so this page hands over to
+    # the app. The code is behind the # and is never sent here.
+    @app.get("/pair")
+    def pair_page():
+        return send_from_directory(STATIC, "pair.html")
+
+    @app.get("/pair.js")
+    def pair_script():
+        return send_from_directory(STATIC, "pair.js")
+
     @app.post("/hook/<token>")
     def hook(token):
         with db.ro() as con:
@@ -129,12 +156,24 @@ def hook_app():
             return jsonify(status="ok", test=True, note="Connection works. Test data is not stored.")
         return jsonify(status="ok", **ingest.ingest(uid, payload))
 
+    # Paired phones get the same API as the dashboard, but nothing here signs anybody in.
+    app.wsgi_app = ApiOnly(app.wsgi_app, ui_app(phones_only=True).wsgi_app)
     return app
+
+
+class ApiOnly:
+    """Hands /api/ to the second app."""
+
+    def __init__(self, rest, api):
+        self.rest, self.api = rest, api
+
+    def __call__(self, environ, start_response):
+        return (self.api if environ["PATH_INFO"].startswith("/api/") else self.rest)(environ, start_response)
 
 
 # ---- dashboard ----
 
-def ui_app():
+def ui_app(phones_only=False):
     app = Flask("healthdash", static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     harden(app)
@@ -158,19 +197,29 @@ def ui_app():
         # Other sites cannot send this header without permission, so they cannot act with somebody's cookie.
         if request.method not in ("GET", "HEAD") and request.headers.get("X-Requested-With") != "HealthDash":
             abort(403, "This request did not come from HealthDash.")
-        g.ha = ha_login()
-        g.cookie = request.cookies.get(accounts.COOKIE)
-        g.user = accounts.by_session(g.cookie, g.ha and g.ha[0])
-        g.by_password = bool(g.user)
-        if not g.user and g.ha:
-            g.user = db.ensure_user(*g.ha)
-        if request.path in ("/api/login", "/api/setup"):
+        g.ha = g.cookie = None
+        g.by_password = False
+        kind, _, token = request.headers.get("Authorization", "").partition(" ")
+        g.phone = kind == "Bearer"
+        if g.phone or phones_only:
+            g.user = accounts.by_session(token if g.phone else None, device=True)
+        else:
+            g.ha = ha_login()
+            g.cookie = request.cookies.get(accounts.COOKIE)
+            g.user = accounts.by_session(g.cookie, g.ha and g.ha[0])
+            g.by_password = bool(g.user)
+            if not g.user and g.ha:
+                g.user = db.ensure_user(*g.ha)
+        if request.path == "/api/pair" or (request.path in ("/api/login", "/api/setup") and not phones_only):
             return None
         if not g.user:
             with db.ro() as con:
                 first = not accounts.HA_APP and not accounts.anyone(con)
-            return jsonify(error="Please sign in.", setup=first), 401
+            return jsonify(error="Please sign in.", setup=first and not phones_only), 401
         g.uid = g.user["id"]
+        # A lost phone must not be able to take over the account.
+        if g.phone and request.path.startswith(("/api/password", "/api/people", "/api/phones", "/api/phone/")):
+            abort(403, "Do this in HealthDash in a browser.")
         # A page left open while somebody else signed in must not write into their data.
         page = request.headers.get("X-Person")
         if page and page != str(g.uid):
@@ -204,6 +253,46 @@ def ui_app():
         accounts.end_session(g.cookie)
         with db.tx() as con:
             return signed_in(con, user["id"])
+
+    # -- paired phones --
+
+    @app.post("/api/phones")
+    def pairing_code():
+        code = accounts.new_code(g.uid)
+        with db.ro() as con:
+            base = lan_url(con)
+        return jsonify(code=f"{code[:4]}-{code[4:]}", base=base, minutes=accounts.CODE_MINUTES,
+                       link=f"healthdash://pair?url={quote(base, safe='')}&code={code}")
+
+    @app.get("/api/phones/qr.svg")
+    def pairing_qr():
+        code = request.args.get("code", "")
+        if not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", code):
+            abort(404)
+        with db.ro() as con:
+            return qr_image(f"{lan_url(con)}/pair#{code}")
+
+    @app.delete("/api/phones/<int:rid>")
+    def unpair(rid):
+        with db.tx() as con:
+            if not con.execute("DELETE FROM sessions WHERE rowid=? AND user_id=? AND device IS NOT NULL",
+                               (rid, g.uid)).rowcount:
+                abort(404)
+        return jsonify(ok=True)
+
+    @app.post("/api/pair")
+    def pair():
+        data = body()
+        uid = accounts.use_code(text(data, "code", "Code", 40, required=True), request.remote_addr)
+        with db.tx() as con:
+            user = con.execute("SELECT id,name FROM users WHERE id=?", (uid,)).fetchone() or abort(404)
+            token = accounts.start_session(con, uid, device=text(data, "device", "Device", 60) or "Phone")
+        return jsonify(id=user["id"], name=user["name"], token=token)
+
+    @app.post("/api/unpair")
+    def unpair_self():
+        accounts.end_session(request.headers.get("Authorization", "").partition(" ")[2])
+        return jsonify(ok=True)
 
     @app.post("/api/logout")
     def logout():
@@ -278,7 +367,10 @@ def ui_app():
                       for u in con.execute("SELECT * FROM users WHERE id!=? ORDER BY name COLLATE NOCASE", (g.uid,))]
             return jsonify(
                 id=g.uid, name=g.user["name"], login=g.user["login"], by_password=g.by_password,
-                in_ha=bool(g.ha), people=people if g.user["is_admin"] else None, today=clock.today(), version=VERSION,
+                in_ha=bool(g.ha), people=people if g.user["is_admin"] and not g.phone else None,
+                phones=[dict(r) for r in con.execute(
+                    "SELECT rowid AS id,device,seen FROM sessions WHERE user_id=? AND device IS NOT NULL "
+                    "ORDER BY seen DESC", (g.uid,))], today=clock.today(), version=VERSION,
                 goals=get("goals"), modules=get("modules"),
                 types=activities.TYPES, auto=stats.AUTO, meals=MEALS,
                 hevy={"connected": bool(get("hevy_key")), "status": get("hevy_status")},
@@ -326,36 +418,51 @@ def ui_app():
 
     @app.get("/api/day")
     def day_view():
-        day = a_day(request.args.get("date"))
-        week = clock.days(clock.shift(day, -6), day)
         with db.ro() as con:
-            habit_rows = stats.habits(con, g.uid, day, history=30)
-            strip = []
-            for d in week:
-                # Days before a habit existed count only where something was logged afterwards.
-                due = [h for h in habit_rows if not h["per_week"] and h["weekdays"] >> clock.weekday(d) & 1
-                       and (h["created_day"] <= d or h["history"].get(d))]
-                strip.append({"day": d, "due": len(due),
-                              "done": sum(h["history"].get(d, [0, False])[1] for h in due)})
-            for h in habit_rows:
-                del h["history"]
-            summary = stats.daily(con, g.uid, day, day)[day]
-            last = {}
-            for kind in ("weight", "body_fat"):
-                row = con.execute("SELECT id,value,day FROM samples WHERE user_id=? AND type=? AND day<=? "
-                                  "ORDER BY ts DESC LIMIT 1", (g.uid, kind, day)).fetchone()
-                last[kind] = dict(row) if row else None
-            args = (g.uid, day)
-            return jsonify(
-                day=day, today=clock.today(), summary=summary, last=last, strip=strip, habits=habit_rows,
-                activities=activities.fetch(con, g.uid, "AND a.day=?", (day,)),
-                water=[dict(r) for r in con.execute(
-                    "SELECT id,ts,ml,source FROM water WHERE user_id=? AND day=? ORDER BY ts DESC", args)],
-                food=[dict(r) for r in con.execute(
-                    "SELECT id,ts,meal,name,kcal,protein,carbs,fat,source FROM food WHERE user_id=? AND day=? "
-                    "ORDER BY ts", args)],
-                sleep=[dict(r) for r in con.execute(
-                    "SELECT id,source,start_ts,end_ts FROM sleep WHERE user_id=? AND day=? ORDER BY start_ts", args)])
+            return jsonify(day_data(con, a_day(request.args.get("date"))))
+
+    @app.get("/api/sync")
+    def snapshot():
+        """Everything the companion app shows offline, keyed by the address it would have asked for."""
+        today = clock.today()
+        with db.ro() as con:
+            days = {f"day:{d}": day_data(con, d) for d in clock.days(clock.shift(today, -29), today)}
+            recent = activities.fetch(con, g.uid, "AND a.day>=?", (clock.shift(today, -29),))
+            return jsonify({
+                "me": me().get_json(), "habits": list_habits().get_json(), "nutrition": nutrition.view(con, g.uid),
+                "food/recent": recent_food().get_json(), "trends?days=30": trends.wall(con, g.uid, 30),
+                "training?days=30": training().get_json(), **days,
+                **{f"activities/{a['id']}": {**a, "sets": sets_of(con, a["id"])} for a in recent}})
+
+    def day_data(con, day):
+        week = clock.days(clock.shift(day, -6), day)
+        habit_rows = stats.habits(con, g.uid, day, history=30)
+        strip = []
+        for d in week:
+            # Days before a habit existed count only where something was logged afterwards.
+            due = [h for h in habit_rows if not h["per_week"] and h["weekdays"] >> clock.weekday(d) & 1
+                   and (h["created_day"] <= d or h["history"].get(d))]
+            strip.append({"day": d, "due": len(due),
+                          "done": sum(h["history"].get(d, [0, False])[1] for h in due)})
+        for h in habit_rows:
+            del h["history"]
+        summary = stats.daily(con, g.uid, day, day)[day]
+        last = {}
+        for kind in ("weight", "body_fat"):
+            row = con.execute("SELECT id,value,day FROM samples WHERE user_id=? AND type=? AND day<=? "
+                              "ORDER BY ts DESC LIMIT 1", (g.uid, kind, day)).fetchone()
+            last[kind] = dict(row) if row else None
+        args = (g.uid, day)
+        return dict(
+            day=day, today=clock.today(), summary=summary, last=last, strip=strip, habits=habit_rows,
+            activities=activities.fetch(con, g.uid, "AND a.day=?", (day,)),
+            water=[dict(r) for r in con.execute(
+                "SELECT id,ts,ml,source FROM water WHERE user_id=? AND day=? ORDER BY ts DESC", args)],
+            food=[dict(r) for r in con.execute(
+                "SELECT id,ts,meal,name,kcal,protein,carbs,fat,source FROM food WHERE user_id=? AND day=? "
+                "ORDER BY ts", args)],
+            sleep=[dict(r) for r in con.execute(
+                "SELECT id,source,start_ts,end_ts FROM sleep WHERE user_id=? AND day=? ORDER BY start_ts", args)])
 
     def span(limit=1100):
         try:
@@ -449,7 +556,7 @@ def ui_app():
     def add_activity():
         fields = activity_fields(body())
         with db.tx() as con:
-            aid = activities.upsert(con, g.uid, "manual", uuid.uuid4().hex, **fields)
+            aid = activities.upsert(con, g.uid, "manual", entry_id(), **fields)
             activities.mark_duplicates(con, g.uid, fields["day"], fields["day"])
         return jsonify(id=aid)
 
@@ -458,10 +565,12 @@ def ui_app():
         with db.ro() as con:
             own_activity(con, aid)
             found = activities.fetch(con, g.uid, "AND a.id=?", (aid,)) or abort(404)
-            sets = [dict(r) for r in con.execute(
-                "SELECT ex_idx,exercise,kind,weight_kg,reps,distance_m,duration_s,rpe FROM sets "
-                "WHERE activity_id=? ORDER BY ex_idx,set_idx", (aid,))]
-            return jsonify(**found[0], sets=sets)
+            return jsonify(**found[0], sets=sets_of(con, aid))
+
+    def sets_of(con, aid):
+        return [dict(r) for r in con.execute(
+            "SELECT ex_idx,exercise,kind,weight_kg,reps,distance_m,duration_s,rpe FROM sets "
+            "WHERE activity_id=? ORDER BY ex_idx,set_idx", (aid,))]
 
     @app.put("/api/activities/<int:aid>")
     def edit_activity(aid):
@@ -470,7 +579,10 @@ def ui_app():
             row = own_activity(con, aid)
             if row["source"] != "manual":
                 raise Bad("Imported workouts are edited in the app they came from.")
+            if row["edited"] > made_at():
+                return jsonify(ok=True, kept=True)
             activities.upsert(con, g.uid, "manual", row["ext_id"], **fields)
+            con.execute("UPDATE activities SET edited=? WHERE id=?", (made_at(), aid))
             activities.mark_duplicates(con, g.uid, min(row["day"], fields["day"]), max(row["day"], fields["day"]))
         return jsonify(ok=True)
 
@@ -478,6 +590,8 @@ def ui_app():
     def delete_activity(aid):
         with db.tx() as con:
             row = own_activity(con, aid)
+            if row["edited"] > made_at():
+                return jsonify(ok=True, kept=True)
             if row["source"] == "manual":
                 con.execute("DELETE FROM activities WHERE id=?", (aid,))
             else:  # hidden, not deleted: the next sync would bring it back
@@ -492,19 +606,22 @@ def ui_app():
         data = body()
         ml, (ts, day) = num(data, "ml", "Amount", 1, 10000), moment(data)
         with db.tx() as con:
-            cur = con.execute("INSERT INTO water (user_id,ext_id,source,day,ts,ml) VALUES (?,?,'manual',?,?,?)",
-                              (g.uid, uuid.uuid4().hex, day, ts, ml))
-            return jsonify(id=cur.lastrowid)
+            cur = con.execute("INSERT INTO water (user_id,ext_id,source,day,ts,ml) VALUES (?,?,'manual',?,?,?) "
+                              "ON CONFLICT (user_id,ext_id) DO UPDATE SET ml=ml RETURNING id",
+                              (g.uid, entry_id(), day, ts, ml))
+            return jsonify(id=cur.fetchone()[0])
 
     @app.put("/api/water/<int:rid>")
     def edit_water(rid):
         data = body()
         ml, (ts, day) = num(data, "ml", "Amount", 1, 10000), moment(data)
         with db.tx() as con:
-            row = con.execute("SELECT source FROM water WHERE id=? AND user_id=?", (rid, g.uid)).fetchone() or abort(404)
+            row = con.execute("SELECT source,edited FROM water WHERE id=? AND user_id=?", (rid, g.uid)).fetchone() or abort(404)
             if row["source"] != "manual":
                 raise Bad("This entry came from Samsung Health. Correct it there.")
-            con.execute("UPDATE water SET ml=?, ts=?, day=? WHERE id=?", (ml, ts, day, rid))
+            if row["edited"] > made_at():
+                return jsonify(ok=True, kept=True)
+            con.execute("UPDATE water SET ml=?, ts=?, day=?, edited=? WHERE id=?", (ml, ts, day, made_at(), rid))
         return jsonify(ok=True)
 
     @app.post("/api/food")
@@ -524,9 +641,9 @@ def ui_app():
         with db.tx() as con:
             cur = con.execute(
                 "INSERT INTO food (user_id,ext_id,source,day,ts,meal,name,kcal,protein,carbs,fat) "
-                "VALUES (?,?,'manual',?,?,?,?,?,?,?,?)",
-                (g.uid, uuid.uuid4().hex, day, ts, meal, text(data, "name", "Name", required=True), kcal, *macros))
-            return jsonify(id=cur.lastrowid)
+                "VALUES (?,?,'manual',?,?,?,?,?,?,?,?) ON CONFLICT (user_id,ext_id) DO UPDATE SET kcal=kcal RETURNING id",
+                (g.uid, entry_id(), day, ts, meal, text(data, "name", "Name", required=True), kcal, *macros))
+            return jsonify(id=cur.fetchone()[0])
 
     @app.get("/api/food/recent")
     def recent_food():
@@ -546,7 +663,7 @@ def ui_app():
         with db.tx() as con:
             for metric, value in values.items():
                 if value:
-                    ingest.put_sample(con, g.uid, metric, uuid.uuid4().hex, "manual", ts, day, value)
+                    ingest.put_sample(con, g.uid, metric, entry_id(), "manual", ts, day, value)
         return jsonify(ok=True)
 
     @app.post("/api/sleep")
@@ -557,15 +674,17 @@ def ui_app():
         if not (data.get("start") and data.get("end")) or not 0 < end - start <= 24 * 3600:
             raise Bad("Waking up must be after going to bed, within 24 hours.")
         with db.tx() as con:
-            con.execute("INSERT INTO sleep (user_id,ext_id,source,day,start_ts,end_ts) VALUES (?,?,'manual',?,?,?)",
-                        (g.uid, uuid.uuid4().hex, day, start, end))
+            con.execute("INSERT INTO sleep (user_id,ext_id,source,day,start_ts,end_ts) VALUES (?,?,'manual',?,?,?) "
+                        "ON CONFLICT (user_id,ext_id) DO NOTHING", (g.uid, entry_id(), day, start, end))
         return jsonify(ok=True)
 
     @app.delete("/api/<any(water,food,sleep,samples):table>/<int:rid>")
     def delete_row(table, rid):
         with db.tx() as con:
-            if not con.execute(f"DELETE FROM {table} WHERE id=? AND user_id=?", (rid, g.uid)).rowcount:
-                abort(404)
+            row = con.execute(f"SELECT * FROM {table} WHERE id=? AND user_id=?", (rid, g.uid)).fetchone() or abort(404)
+            if "edited" in row.keys() and row["edited"] > made_at():
+                return jsonify(ok=True, kept=True)
+            con.execute(f"DELETE FROM {table} WHERE id=?", (rid,))
         return jsonify(ok=True)
 
     # -- habits --
@@ -647,11 +766,10 @@ def ui_app():
         with db.tx() as con:
             if own_habit(con, hid)["kind"] == "auto":
                 raise Bad("This habit fills itself in from your data.")
-            if value:
-                con.execute("INSERT INTO habit_logs VALUES (?,?,?) ON CONFLICT DO UPDATE SET value=excluded.value",
-                            (hid, day, value))
-            else:
-                con.execute("DELETE FROM habit_logs WHERE habit_id=? AND day=?", (hid, day))
+            # A cleared habit stays as 0, so that an older change from a phone does not bring it back.
+            con.execute("INSERT INTO habit_logs (habit_id,day,value,edited) VALUES (?,?,?,?) "
+                        "ON CONFLICT DO UPDATE SET value=excluded.value, edited=excluded.edited "
+                        "WHERE excluded.edited>=habit_logs.edited", (hid, day, value, made_at()))
         return jsonify(ok=True)
 
     # -- connections --
@@ -696,7 +814,10 @@ def ui_app():
     def qr():
         with db.ro() as con:
             url = f"{lan_url(con)}/hook/{g.user['token']}"
-        link = f"hcwebhook://add?v=1&name=HealthDash&url={quote(url, safe='')}&types={quote(ingest.LINK_TYPES, safe='')}"
+        return qr_image(f"hcwebhook://add?v=1&name=HealthDash&url={quote(url, safe='')}"
+                        f"&types={quote(ingest.LINK_TYPES, safe='')}")
+
+    def qr_image(link):
         out = io.BytesIO()
         segno.make(link, error="l").save(out, kind="svg", scale=5, border=4, dark="#000", light="#fff", xmldecl=False)
         return app.response_class(out.getvalue(), mimetype="image/svg+xml")

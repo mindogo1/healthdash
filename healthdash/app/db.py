@@ -142,6 +142,14 @@ MIGRATIONS = [
     );
     CREATE INDEX sessions_user ON sessions (user_id);
     """,
+    # A paired phone is a session with a name. It sends its token itself instead of in a cookie.
+    # edited: when a value was last changed, so that of two changes made apart from each other the newest stays.
+    """
+    ALTER TABLE sessions ADD COLUMN device TEXT;
+    ALTER TABLE water ADD COLUMN edited REAL NOT NULL DEFAULT 0;
+    ALTER TABLE activities ADD COLUMN edited REAL NOT NULL DEFAULT 0;
+    ALTER TABLE habit_logs ADD COLUMN edited REAL NOT NULL DEFAULT 0;
+    """,
 ]
 
 DEFAULTS = {

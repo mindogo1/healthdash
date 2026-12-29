@@ -490,7 +490,7 @@ def test_phone_endpoint(user, api):
     assert hook.post(good, json={**data, "test": True}).get_json()["test"] is True
     assert "weight" not in day(user["id"], "2026-03-20")  # test data is invented
     assert hook.post(good, json=data).get_json()["stored"] == {"weight": 1}
-    assert hook.get("/api/me").status_code == 404
+    assert hook.get("/api/me").status_code == 401
     api.post("/api/phone/token", json={})
     assert hook.post(good, json=data).status_code == 404
 
@@ -713,3 +713,150 @@ def test_versions_match():
     version = next(x for x in (root / "healthdash/config.yaml").read_text().splitlines() if x.startswith("version")).split('"')[1]
     assert f"ARG BUILD_VERSION={version}\n" in (root / "healthdash/Dockerfile").read_text()
     assert f"## {version}\n" in (root / "healthdash/CHANGELOG.md").read_text()
+
+
+# ---- companion app ----
+
+@pytest.fixture
+def phone(standalone):
+    """Ann's browser, and a function that calls the phone port with her paired token."""
+    ann = browser()
+    ann.post("/api/setup", json=ANN)
+    port = web.hook_app().test_client()
+    port.environ_base["HTTP_X_REQUESTED_WITH"] = "HealthDash"
+    code = ann.post("/api/phones").get_json()["code"]
+    paired = port.post("/api/pair", json={"code": code.lower(), "device": "Pixel"}).get_json()
+
+    def call(method, path, json=None, entry=None, token=paired["token"]):
+        return port.open(f"/api/{path}", method=method, json=json, headers={
+            "Authorization": f"Bearer {token}", **({"X-Entry-Id": entry} if entry else {})})
+    call.ann, call.port, call.code, call.token = ann, port, code, paired["token"]
+    return call
+
+
+def test_pairing_code_works_once_and_can_be_revoked(phone):
+    assert phone("GET", "me").get_json()["name"] == "Ann"
+    assert phone.port.post("/api/pair", json={"code": phone.code}).status_code == 400
+    (row,) = phone.ann.get("/api/me").get_json()["phones"]
+    assert row["device"] == "Pixel"
+    phone.ann.delete(f"/api/phones/{row['id']}")
+    assert phone("GET", "me").status_code == 401
+
+
+def test_pairing_codes_expire_and_cannot_be_guessed(phone, monkeypatch):
+    code = phone.ann.post("/api/phones").get_json()["code"]
+    now = accounts.time.time()
+    monkeypatch.setattr(accounts.time, "time", lambda: now + 601)
+    assert phone.port.post("/api/pair", json={"code": code}).status_code == 400
+    code = phone.ann.post("/api/phones").get_json()["code"]
+    for _ in range(accounts.TRIES):
+        phone.port.post("/api/pair", json={"code": "AAAA-AAAA"})
+    assert "Too many" in phone.port.post("/api/pair", json={"code": code}).get_json()["error"]
+
+
+def test_phone_port_gives_nothing_without_pairing(phone, user):
+    port = phone.port
+    for h in ({}, {"Authorization": "Bearer x"}, {"X-Remote-User-Id": "a"}, {"Authorization": f"Bearer {user['token']}"},
+              {"Cookie": f"healthdash={phone.token}"}):
+        assert port.get("/api/me", headers=h, environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 401
+    for path in ("login", "setup"):
+        assert port.post(f"/api/{path}", json=ANN).status_code == 401
+    assert port.get("/").status_code == 404 and port.get("/static/app.js").status_code == 404
+    assert port.get("/ping").headers["X-HealthDash"]
+    cookie = phone.ann.get_cookie("healthdash").value  # a browser session is not a phone
+    assert phone("GET", "me", token=cookie).status_code == 401
+
+
+def test_phone_cannot_take_over_the_account(phone):
+    for method, path in (("PUT", "password"), ("POST", "people"), ("DELETE", "people/2"), ("POST", "phones"), ("POST", "phone/token")):
+        assert phone(method, path, json={"name": "x", "password": "long enough"}).status_code == 403
+    assert phone("GET", "me").get_json()["people"] is None
+
+
+def test_sending_an_entry_twice_stores_it_once(phone):
+    at = "2026-03-20T08:00:00Z"
+    entries = {"water": {"ml": 250, "at": at}, "food": {"name": "Egg", "meal": "lunch", "kcal": 80, "at": at},
+               "activities": {"type": "run", "minutes": 30, "at": at}, "body": {"weight": 80, "body_fat": 20, "at": at},
+               "sleep": {"start": "2026-03-19T21:00:00Z", "end": "2026-03-20T05:00:00Z"}}
+    for i, (path, data) in enumerate(entries.items()):
+        ids = [phone("POST", path, json=data, entry=f"0000000{i}-1111-4222-8333-444444444444") for _ in range(2)]
+        assert [r.status_code for r in ids] == [200, 200] and ids[0].get_json() == ids[1].get_json()
+    d = phone.ann.get("/api/day").get_json()
+    assert [len(d[k]) for k in ("water", "food", "activities", "sleep")] == [1, 1, 1, 1]
+    assert d["summary"]["weight"] == 80 and d["summary"]["water_ml"] == 250
+    phone("POST", "water", json={"ml": 250, "at": at}, entry="99999999-1111-4222-8333-444444444444")
+    phone("POST", "water", json={"ml": 250, "at": at}, entry="nonsense")
+    assert phone("GET", "day").get_json()["summary"]["water_ml"] == 750
+
+
+def test_new_password_disconnects_phones(phone):
+    phone.ann.put("/api/password", json={**ANN, "old": ANN["password"], "password": "something new"})
+    assert phone("GET", "me").status_code == 401
+    assert phone.ann.get("/api/me").status_code == 200
+
+
+def test_phone_unpairs_itself(phone):
+    assert phone("POST", "unpair").status_code == 200
+    assert phone("GET", "me").status_code == 401
+
+
+def test_newest_change_wins(phone, monkeypatch):
+    now = [1773990000.0]
+    monkeypatch.setattr(web.time, "time", lambda: now[0])
+    at = "2026-03-20T08:00:00Z"
+    ann, port = phone.ann, phone.port
+
+    def from_phone(method, path, json=None, ago=0):
+        return port.open(f"/api/{path}", method=method, json=json,
+                         headers={"Authorization": f"Bearer {phone.token}", "X-Made-Ago": str(ago)}).get_json()
+
+    def water():
+        return [w["ml"] for w in ann.get("/api/day").get_json()["water"]]
+    rid = ann.post("/api/water", json={"ml": 100, "at": at}).get_json()["id"]
+    ann.put(f"/api/water/{rid}", json={"ml": 200, "at": at})
+    now[0] += 100
+    assert from_phone("PUT", f"water/{rid}", {"ml": 300, "at": at}, ago=500)["kept"] is True
+    assert from_phone("DELETE", f"water/{rid}", ago=500)["kept"] is True and water() == [200]
+    from_phone("PUT", f"water/{rid}", {"ml": 300, "at": at}, ago=50)
+    assert water() == [300]
+    from_phone("DELETE", f"water/{rid}", ago=10)
+    assert water() == []
+
+    run = {"type": "run", "minutes": 30, "at": at}
+    aid = ann.post("/api/activities", json=run).get_json()["id"]
+    ann.put(f"/api/activities/{aid}", json={**run, "minutes": 40})
+    assert from_phone("PUT", f"activities/{aid}", {**run, "minutes": 50}, ago=60)["kept"] is True
+    assert ann.get(f"/api/activities/{aid}").get_json()["duration_s"] == 2400
+
+    hid = ann.post("/api/habits", json={"name": "Read", "kind": "count", "target": 5, "weekdays": 127}).get_json()["id"]
+
+    def value():
+        return ann.get("/api/day").get_json()["habits"][0]["value"]
+    ann.post(f"/api/habits/{hid}/log", json={"value": 4})
+    ann.post(f"/api/habits/{hid}/log", json={"value": 0})
+    from_phone("POST", f"habits/{hid}/log", {"value": 3}, ago=60)
+    assert value() == 0  # cleared in the browser after that
+    now[0] += 100
+    from_phone("POST", f"habits/{hid}/log", {"value": 3}, ago=60)
+    assert value() == 3
+
+
+def test_snapshot_matches_the_single_pages(phone):
+    phone.ann.post("/api/activities", json={"type": "run", "minutes": 30, "at": "2026-03-19T08:00:00Z"})
+    phone.ann.post("/api/habits", json={"name": "Read", "kind": "check", "weekdays": 127})
+    phone.ann.post("/api/food", json={"name": "Egg", "meal": "lunch", "kcal": 80})
+    snap = phone("GET", "sync").get_json()
+    assert len([k for k in snap if k.startswith("day:")]) == 30
+    assert snap["day:2026-03-19"] == phone("GET", "day?date=2026-03-19").get_json()
+    for path in ("habits", "nutrition", "food/recent", "trends?days=30", "training?days=30", "activities/1"):
+        assert snap[path] == phone("GET", path).get_json(), path
+    assert snap["me"]["name"] == "Ann" and snap["me"]["people"] is None
+
+
+def test_pairing_page(phone):
+    page = phone.port.get("/pair")
+    assert page.status_code == 200 and b"pair.js" in page.data
+    assert phone.port.get("/pair.js").status_code == 200
+    code = phone.ann.post("/api/phones").get_json()["code"]
+    assert phone.ann.get(f"/api/phones/qr.svg?code={code}").mimetype == "image/svg+xml"
+    assert phone.ann.get("/api/phones/qr.svg?code=http://example.com").status_code == 404

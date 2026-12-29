@@ -48,7 +48,7 @@ Good to know:
 - The address works on your home network. To sync away from home, use Tailscale on the phone and enter Home
   Assistant's Tailscale address (with `:8098`) in Settings.
 - The connection is plain HTTP and the address contains a secret token. Do not forward port 8098 on your router.
-  The port only accepts data; nothing can be read through it.
+  Through the port, only phones you connected under Settings → Phone app can read anything.
 - The Test button in HC Webhook sends invented data. HealthDash confirms it and does not store it.
 - Cycle and sexual health data is never requested and is ignored if sent.
 
@@ -61,9 +61,15 @@ paste it in Settings. All workouts are imported once; after that, changes are pi
 Without Hevy Pro, let Hevy write to Health Connect. Workouts then arrive with the Samsung Health data, but
 without exercises and sets.
 
+## Phone app
+
+The HealthDash app for Android and iPhone works without a connection and syncs both ways when it reaches this server.
+Connect it under Settings → Phone app. Installing it is described at
+https://github.com/mindogo1/healthdash/tree/main/companion
+
 ## Home Assistant sensors
 
-Under Settings you can also pick sensors you already have, such as watch steps from the companion app or a smart
+Under Settings you can also pick sensors you already have, such as watch steps from Home Assistant's own phone app or a smart
 scale. They are read every 5 minutes. When several sources report the same steps, the highest total counts, never
 the sum. For a scale that several people use, readings too far from your last weight are ignored.
 

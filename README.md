@@ -11,6 +11,7 @@ machine. It runs on its own with Docker, or as an app (add-on) inside Home Assis
 - **Trends** for health and exercise, compared with the period before, with a detail page for each
 - **Nutrition**: a BMR calculator, a daily calorie target, and a macro builder that turns it into goals
 - **Separate people**, each with their own account, data, goals and connections
+- **An app for Android and iPhone** that works offline and syncs both ways
 
 ## Run it on its own
 
@@ -61,6 +62,11 @@ Start it and turn on **Show in sidebar**. This installation has its own database
 
 Connecting Samsung Health and Hevy is described in
 [DOCS.md](healthdash/DOCS.md).
+
+## The phone app
+
+The app in [companion](companion) shows the same pages as the browser, and keeps working without a connection. How to
+install and connect it is in [companion/README.md](companion/README.md).
 
 ## Development
 

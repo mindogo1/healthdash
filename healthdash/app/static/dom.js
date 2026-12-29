@@ -21,7 +21,11 @@ export const $ = id => document.getElementById(id);
 let person;
 export const setPerson = id => { person = id; };
 
-export async function api(path, method = 'GET', data) {
+// The companion app puts its own connection, pairing page and menu in here. Empty in a browser.
+export const platform = {};
+export const api = (path, method = 'GET', data) => (platform.api || fromServer)(path, method, data);
+
+async function fromServer(path, method, data) {
   let res;
   try {
     res = await fetch('api/' + path, {
