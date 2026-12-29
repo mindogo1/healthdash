@@ -1,0 +1,179 @@
+"""Day summaries, habit progress and strength numbers. Read-only."""
+from . import activities, clock
+
+TOTALS = ("steps", "distance", "floors", "active_kcal", "total_kcal")
+AVERAGES = ("heart_rate", "resting_hr", "hrv", "spo2", "respiratory_rate", "skin_temp_delta")
+LATEST = ("weight", "body_fat", "lean_mass", "vo2_max")
+
+# What an automatic habit can follow: key: (label, unit)
+AUTO = {
+    "steps": ("Steps", "steps"), "distance_km": ("Distance walked", "km"), "active_min": ("Workout minutes", "min"),
+    "workouts": ("Any workout", "sessions"), "strength": ("Strength workout", "sessions"),
+    "run_km": ("Running distance", "km"), "swim_m": ("Swimming distance", "m"), "ride_km": ("Cycling distance", "km"),
+    "sleep_h": ("Sleep", "h"), "water_ml": ("Water", "ml"), "kcal": ("Calories eaten", "kcal"),
+    "protein": ("Protein", "g"),
+}
+
+
+def _nights(rows):
+    """Total sleep per day. Two apps can record the same night, so overlapping sessions count once."""
+    by_day = {}
+    for r in sorted(rows, key=lambda r: (r["deep_s"] is None, -(r["end_ts"] - r["start_ts"]))):
+        kept = by_day.setdefault(r["day"], [])
+        if all(r["end_ts"] <= k["start_ts"] or r["start_ts"] >= k["end_ts"] for k in kept):
+            kept.append(r)
+    return by_day
+
+
+def daily(con, uid, d0, d1):
+    out = {d: {"day": d, "active_min": 0, "workouts": 0, "strength": 0, "run_km": 0, "swim_m": 0, "ride_km": 0}
+           for d in clock.days(d0, d1)}
+    span = (uid, d0, d1)
+
+    marks = ",".join("?" * len(TOTALS))
+    # The phone, the watch and Home Assistant can each report the same steps: take the best source.
+    for r in con.execute(
+            f"SELECT day,type,MAX(total) AS v FROM (SELECT day,type,origin,SUM(value) AS total FROM samples "
+            f"WHERE user_id=? AND day BETWEEN ? AND ? AND type IN ({marks}) GROUP BY day,type,origin) "
+            "GROUP BY day,type", (*span, *TOTALS)):
+        out[r["day"]][r["type"]] = r["v"]
+    marks = ",".join("?" * len(AVERAGES))
+    for r in con.execute(
+            f"SELECT day,type,AVG(value) AS v,MIN(COALESCE(lo,value)) AS lo,MAX(COALESCE(hi,value)) AS hi FROM samples "
+            f"WHERE user_id=? AND day BETWEEN ? AND ? AND type IN ({marks}) GROUP BY day,type", (*span, *AVERAGES)):
+        out[r["day"]][r["type"]] = r["v"]
+        if r["type"] == "heart_rate":
+            out[r["day"]].update(hr_min=r["lo"], hr_max=r["hi"])
+    marks = ",".join("?" * len(LATEST))
+    for r in con.execute(  # SQLite takes bare columns from the row that holds MAX(ts)
+            f"SELECT day,type,value,MAX(ts) FROM samples WHERE user_id=? AND day BETWEEN ? AND ? "
+            f"AND type IN ({marks}) GROUP BY day,type", (*span, *LATEST)):
+        out[r["day"]][r["type"]] = r["value"]
+
+    for day, nights in _nights(con.execute(
+            "SELECT * FROM sleep WHERE user_id=? AND day BETWEEN ? AND ?", span).fetchall()).items():
+        awake = sum(n["awake_s"] or 0 for n in nights)
+        d = out[day]
+        d["sleep_h"] = (sum(n["end_ts"] - n["start_ts"] for n in nights) - awake) / 3600
+        d["awake_h"] = awake / 3600
+        if any(n["deep_s"] is not None for n in nights):
+            for part in ("deep", "rem", "light"):
+                d[part + "_h"] = sum(n[part + "_s"] or 0 for n in nights) / 3600
+    for r in con.execute("SELECT day,SUM(ml) AS v FROM water WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day", span):
+        out[r["day"]]["water_ml"] = r["v"]
+    for r in con.execute("SELECT day,SUM(kcal) AS kcal,SUM(protein) AS protein,SUM(carbs) AS carbs,SUM(fat) AS fat "
+                         "FROM food WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day", span):
+        out[r["day"]].update({k: r[k] for k in ("kcal", "protein", "carbs", "fat")})
+
+    for a in activities.fetch(con, uid, "AND a.day BETWEEN ? AND ?", (d0, d1)):
+        d = out[a["day"]]
+        d["workouts"] += 1
+        d["active_min"] += a["duration_s"] / 60
+        dist = a["distance_m"] or 0
+        if a["type"] == "strength":
+            d["strength"] += 1
+        elif a["type"] == "run":
+            d["run_km"] += dist / 1000
+        elif a["type"] == "ride":
+            d["ride_km"] += dist / 1000
+        elif a["type"] == "swim":
+            d["swim_m"] += dist
+    for d in out.values():
+        if d.get("distance") is not None:
+            d["distance_km"] = d["distance"] / 1000
+    return out
+
+
+# ---- habits ----
+
+def _done(h, value):
+    if value is None:
+        return False
+    if h["at_most"]:
+        return 0 < value <= h["target"]
+    return value >= h["target"] - 1e-9 and value > 0
+
+
+def _progress(h, values, today, start):
+    """Streaks and completion rate from {day: value}."""
+    done = {d for d, v in values.items() if _done(h, v)}
+    first = max(min([h["created_day"], *done]), start)
+    streak = best = 0
+    if h["per_week"]:
+        unit, week, last = "week", clock.monday(first), clock.monday(today)
+        weeks = []
+        while week <= last:
+            weeks.append(sum(clock.shift(week, i) in done for i in range(7)) >= h["per_week"])
+            week = clock.shift(week, 7)
+        steps = weeks
+    else:
+        unit = "day"
+        steps = [d in done for d in clock.days(first, today) if h["weekdays"] >> clock.weekday(d) & 1]
+        if not h["weekdays"] >> clock.weekday(today) & 1:
+            steps.append(False)  # nothing due today, so nothing is pending either: drop it below
+    for i, ok in enumerate(steps):
+        pending = i == len(steps) - 1 and not ok  # the current day or week can still be finished
+        if not pending:
+            streak = streak + 1 if ok else 0
+            best = max(best, streak)
+    since = max(first, clock.shift(today, -29))
+    window = clock.days(since, today)
+    if h["per_week"]:
+        due = max(1, round(h["per_week"] * len(window) / 7))
+    else:
+        due = sum(h["weekdays"] >> clock.weekday(d) & 1 for d in window
+                  if d != today or d in done)
+    hits = sum(d in done for d in window if h["per_week"] or h["weekdays"] >> clock.weekday(d) & 1)
+    week0 = clock.monday(today)
+    return {"streak": streak, "best": best, "unit_streak": unit,
+            "rate": min(1, hits / due) if due else None,
+            "week_done": sum(clock.shift(week0, i) in done for i in range(7))}
+
+
+def habits(con, uid, day, history=182, archived=False):
+    """Every habit with its value on `day`, its recent history and its streaks."""
+    rows = [dict(r) for r in con.execute(
+        "SELECT * FROM habits WHERE user_id=? AND archived<=? ORDER BY archived,sort,id", (uid, int(archived)))]
+    today = clock.today()
+    start = min(clock.monday(clock.shift(today, -history)), day)
+    auto = daily(con, uid, start, max(today, day)) if any(h["kind"] == "auto" for h in rows) else {}
+    for h in rows:
+        if h["kind"] == "auto":
+            values = {d: v.get(h["metric"]) for d, v in auto.items() if v.get(h["metric"])}
+        else:
+            values = {r["day"]: r["value"] for r in con.execute(
+                "SELECT day,value FROM habit_logs WHERE habit_id=? AND day>=?", (h["id"], start))}
+        h["value"] = values.get(day) or 0
+        h["done"] = _done(h, h["value"])
+        h["due"] = bool(h["per_week"]) or bool(h["weekdays"] >> clock.weekday(day) & 1)
+        h["history"] = {d: [round(v, 2), _done(h, v)] for d, v in values.items()}
+        h.update(_progress(h, {d: v for d, v in values.items() if d <= today}, today, start))
+    return rows
+
+
+# ---- strength ----
+
+def strength(con, uid, d0, d1):
+    span = (uid, d0, d1)
+    working = f"FROM sets s JOIN activities a ON a.id=s.activity_id WHERE {activities.VISIBLE} AND s.kind!='warmup'"
+    muscles = [dict(r) for r in con.execute(
+        "SELECT COALESCE(t.muscle,'other') AS muscle, COUNT(*) AS sets "
+        "FROM sets s JOIN activities a ON a.id=s.activity_id "
+        "LEFT JOIN exercise_templates t ON t.user_id=a.user_id AND t.id=s.template_id "
+        f"WHERE {activities.VISIBLE} AND s.kind!='warmup' AND a.day BETWEEN ? AND ? "
+        "GROUP BY 1 ORDER BY sets DESC", span)]
+    # Epley estimate; above 12 reps it stops meaning much.
+    lifts = [dict(r) for r in con.execute(
+        "SELECT s.exercise, COUNT(DISTINCT a.id) AS sessions, MAX(s.weight_kg) AS best_weight, "
+        "MAX(CASE WHEN s.reps=1 THEN s.weight_kg WHEN s.reps BETWEEN 2 AND 12 THEN s.weight_kg*(1+s.reps/30.0) END) AS e1rm, "
+        f"MAX(a.day) AS last_day {working} AND s.weight_kg>0 GROUP BY s.exercise ORDER BY sessions DESC, s.exercise", (uid,))]
+    return {"muscles": muscles, "lifts": lifts}
+
+
+def lift_history(con, uid, exercise):
+    return [dict(r) for r in con.execute(
+        "SELECT a.day, MAX(s.weight_kg) AS weight, "
+        "MAX(CASE WHEN s.reps=1 THEN s.weight_kg WHEN s.reps BETWEEN 2 AND 12 THEN s.weight_kg*(1+s.reps/30.0) END) AS e1rm, "
+        "SUM(s.weight_kg*s.reps) AS volume FROM sets s JOIN activities a ON a.id=s.activity_id "
+        f"WHERE {activities.VISIBLE} AND s.kind!='warmup' AND s.weight_kg>0 AND s.exercise=? "
+        "GROUP BY a.day ORDER BY a.day", (uid, exercise))]

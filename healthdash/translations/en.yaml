@@ -1,0 +1,6 @@
+configuration:
+  hevy_sync_minutes:
+    name: Hevy sync interval
+    description: Minutes between checks for new Hevy workouts. Everything else is set inside the dashboard.
+network:
+  8098/tcp: Receives Samsung Health data from your phone

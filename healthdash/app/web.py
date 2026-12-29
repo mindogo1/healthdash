@@ -1,0 +1,563 @@
+"""HTTP. Two apps: the dashboard behind Home Assistant ingress, and a tiny LAN endpoint for the phone."""
+import hmac
+import io
+import json
+import os
+import secrets
+import threading
+import time
+import uuid
+from urllib.parse import quote, urlsplit
+
+import segno
+from flask import Flask, abort, g, jsonify, request, send_from_directory
+from werkzeug.exceptions import HTTPException
+
+from . import activities, clock, db, hass, hevy, ingest, stats
+
+DEV = os.environ.get("HEALTHDASH_DEV") == "1"
+INGRESS_PROXY = "172.30.32.2"
+HOOK_PORT = 8098
+MEALS = ("breakfast", "lunch", "dinner", "snack")
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+VERSION = os.environ.get("BUILD_VERSION", "dev")
+
+
+class Bad(Exception):
+    """Invalid input; the message is shown to the user."""
+
+
+# ---- input checks ----
+
+def body():
+    data = request.get_json()  # also insists on application/json, which blocks cross-site form posts
+    if not isinstance(data, dict):
+        raise Bad("Expected a JSON object.")
+    return data
+
+
+def num(data, key, label, lo=0, hi=1e6, required=True):
+    value = data.get(key)
+    if value is None or value == "":
+        if required:
+            raise Bad(f"{label} is missing.")
+        return None
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        raise Bad(f"{label} must be a number.") from None
+    if not lo <= value <= hi:
+        raise Bad(f"{label} must be between {lo:g} and {hi:g}.")
+    return value
+
+
+def text(data, key, label, limit=200, required=False):
+    value = str(data.get(key) or "").strip()
+    if required and not value:
+        raise Bad(f"{label} is missing.")
+    return value[:limit]
+
+
+def a_day(value, default=None):
+    try:
+        return clock.shift(value, 0) if value else (default or clock.today())
+    except (TypeError, ValueError, OverflowError):
+        raise Bad("That date is not valid.") from None
+
+
+def moment(data, key="at"):
+    """A local date-time from the form, or now."""
+    try:
+        ts = clock.parse(data[key]).timestamp() if data.get(key) else time.time()
+        return ts, clock.day_of(ts)
+    except (ValueError, OverflowError, OSError):
+        raise Bad("That time is not valid.") from None
+
+
+def harden(app):
+    app.json.sort_keys = False
+
+    @app.errorhandler(Bad)
+    def bad(err):
+        return jsonify(error=str(err)), 400
+
+    @app.errorhandler(HTTPException)
+    def http_error(err):
+        return jsonify(error=err.description), err.code
+
+    @app.after_request
+    def headers(res):
+        res.headers["X-Content-Type-Options"] = "nosniff"
+        res.headers["Referrer-Policy"] = "no-referrer"
+        res.headers["Content-Security-Policy"] = (
+            "default-src 'self'; style-src 'self'; img-src 'self' data:; "
+            "frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+        res.headers["Cache-Control"] = "no-cache" if request.path.startswith("/static") else "no-store"
+        return res
+
+
+# ---- phone endpoint ----
+
+def hook_app():
+    app = Flask("hook", static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 48 * 1024 * 1024
+    harden(app)
+
+    @app.get("/ping")
+    def ping():
+        return jsonify(status="ok")
+
+    @app.post("/hook/<token>")
+    def hook(token):
+        with db.ro() as con:
+            users = con.execute("SELECT id,token FROM users").fetchall()
+        uid = next((u["id"] for u in users if hmac.compare_digest(u["token"].encode(), token.encode())), None)
+        if uid is None:
+            abort(404)
+        payload = body()
+        if payload.get("test"):  # the app's Test button sends invented health data
+            with db.tx() as con:
+                db.set_setting(con, uid, "hc_test_at", time.time())
+            return jsonify(status="ok", test=True, note="Connection works. Test data is not stored.")
+        return jsonify(status="ok", **ingest.ingest(uid, payload))
+
+    return app
+
+
+# ---- dashboard ----
+
+def ui_app():
+    app = Flask("healthdash", static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+    harden(app)
+
+    @app.before_request
+    def who():
+        if DEV:
+            ha_id, name = request.headers.get("X-Remote-User-Id", "dev"), "Dev"
+        else:
+            # Ingress has already signed the user in. Nobody else may talk to this port.
+            if request.remote_addr != INGRESS_PROXY:
+                abort(403)
+            ha_id = request.headers.get("X-Remote-User-Id")
+            name = request.headers.get("X-Remote-User-Display-Name") or request.headers.get("X-Remote-User-Name") or ""
+            if not ha_id:
+                abort(403, "Home Assistant did not say who you are.")
+        if request.path.startswith("/api/"):
+            g.user = db.ensure_user(ha_id, name)
+            g.uid = g.user["id"]
+
+    @app.get("/")
+    def index():
+        return send_from_directory(STATIC, "index.html")
+
+    @app.get("/static/<path:name>")
+    def static_file(name):
+        return send_from_directory(STATIC, name)
+
+    def lan_url(con):
+        url = db.get_setting(con, g.uid, "lan_url")
+        return url or f"http://{hass_host()}:{HOOK_PORT}"
+
+    @app.get("/api/me")
+    def me():
+        with db.ro() as con:
+            get = lambda k, d=None: db.get_setting(con, g.uid, k, d)
+            url = f"{lan_url(con)}/hook/{g.user['token']}"
+            return jsonify(
+                name=g.user["name"], today=clock.today(), version=VERSION,
+                goals=get("goals"), modules=get("modules"),
+                types=activities.TYPES, auto=stats.AUTO, meals=MEALS,
+                hevy={"connected": bool(get("hevy_key")), "status": get("hevy_status")},
+                phone={"url": url, "base": lan_url(con), "status": get("hc_status"), "test_at": get("hc_test_at")},
+                hass={"available": hass.available(), "map": get("ha_map"), "status": get("ha_status"),
+                      "weight_tolerance": get("weight_tolerance"),
+                      "metrics": {k: v[0] for k, v in hass.METRICS.items()}})
+
+    @app.put("/api/settings")
+    def save_settings():
+        data = body()
+        with db.tx() as con:
+            if "goals" in data:
+                src = data["goals"]
+                goals = {"steps": num(src, "steps", "Steps goal", 0, 200000),
+                         "active_min": num(src, "active_min", "Workout minutes goal", 0, 1440),
+                         "sleep_h": num(src, "sleep_h", "Sleep goal", 0, 24),
+                         "water_ml": num(src, "water_ml", "Water goal", 0, 20000),
+                         "kcal": num(src, "kcal", "Calorie goal", 0, 20000),
+                         "protein": num(src, "protein", "Protein goal", 0, 1000),
+                         "weight": num(src, "weight", "Target weight", 20, 500, required=False)}
+                db.set_setting(con, g.uid, "goals", goals)
+            if "modules" in data:
+                db.set_setting(con, g.uid, "modules", {k: bool(data["modules"].get(k))
+                                                       for k in db.DEFAULTS["modules"]})
+            if "lan_url" in data:
+                url = text(data, "lan_url", "Address").rstrip("/")
+                parts = urlsplit(url)
+                if url and (parts.scheme not in ("http", "https") or not parts.hostname):
+                    raise Bad("The address must start with http:// or https://")
+                db.set_setting(con, g.uid, "lan_url", url)
+            if "ha_map" in data:
+                db.set_setting(con, g.uid, "ha_map", {
+                    k: str(v) for k, v in data["ha_map"].items()
+                    if k in hass.METRICS and str(v).startswith(("sensor.", "input_number.")) and "/" not in str(v)})
+                db.set_setting(con, g.uid, "weight_tolerance",
+                               num(data, "weight_tolerance", "Weight tolerance", 0, 200))
+        if data.get("ha_map"):
+            hass.poll(g.uid)
+        return me()
+
+    # -- reading --
+
+    @app.get("/api/day")
+    def day_view():
+        day = a_day(request.args.get("date"))
+        week = clock.days(clock.shift(day, -6), day)
+        with db.ro() as con:
+            habit_rows = stats.habits(con, g.uid, day, history=30)
+            strip = []
+            for d in week:
+                # Days before a habit existed count only where something was logged afterwards.
+                due = [h for h in habit_rows if not h["per_week"] and h["weekdays"] >> clock.weekday(d) & 1
+                       and (h["created_day"] <= d or h["history"].get(d))]
+                strip.append({"day": d, "due": len(due),
+                              "done": sum(h["history"].get(d, [0, False])[1] for h in due)})
+            for h in habit_rows:
+                del h["history"]
+            summary = stats.daily(con, g.uid, day, day)[day]
+            last = {}
+            for kind in ("weight", "body_fat"):
+                row = con.execute("SELECT id,value,day FROM samples WHERE user_id=? AND type=? AND day<=? "
+                                  "ORDER BY ts DESC LIMIT 1", (g.uid, kind, day)).fetchone()
+                last[kind] = dict(row) if row else None
+            args = (g.uid, day)
+            return jsonify(
+                day=day, today=clock.today(), summary=summary, last=last, strip=strip, habits=habit_rows,
+                activities=activities.fetch(con, g.uid, "AND a.day=?", (day,)),
+                water=[dict(r) for r in con.execute(
+                    "SELECT id,ts,ml,source FROM water WHERE user_id=? AND day=? ORDER BY ts DESC", args)],
+                food=[dict(r) for r in con.execute(
+                    "SELECT id,ts,meal,name,kcal,protein,carbs,fat,source FROM food WHERE user_id=? AND day=? "
+                    "ORDER BY ts", args)],
+                sleep=[dict(r) for r in con.execute(
+                    "SELECT id,source,start_ts,end_ts FROM sleep WHERE user_id=? AND day=? ORDER BY start_ts", args)])
+
+    def span(limit=1100):
+        try:
+            days = min(max(int(request.args.get("days", 30)), 1), limit)
+        except ValueError:
+            raise Bad("days must be a whole number.") from None
+        today = clock.today()
+        return clock.shift(today, 1 - days), today
+
+    @app.get("/api/range")
+    def range_view():
+        with db.ro() as con:
+            return jsonify(days=list(stats.daily(con, g.uid, *span()).values()))
+
+    @app.get("/api/training")
+    def training():
+        d0, d1 = span()
+        with db.ro() as con:
+            return jsonify(start=d0, end=d1,
+                           activities=activities.fetch(con, g.uid, "AND a.day BETWEEN ? AND ?", (d0, d1)),
+                           **stats.strength(con, g.uid, d0, d1))
+
+    @app.get("/api/lift")
+    def lift():
+        with db.ro() as con:
+            return jsonify(points=stats.lift_history(con, g.uid, request.args.get("exercise", "")))
+
+    # -- workouts --
+
+    def activity_fields(data):
+        kind = data.get("type")
+        if kind not in activities.TYPES:
+            raise Bad("Pick a workout type.")
+        ts, day = moment(data)
+        km = num(data, "distance_km", "Distance", 0, 2000, required=False)
+        return dict(type=kind, title=text(data, "title", "Title") or activities.TYPES[kind], start_ts=ts, day=day,
+                    duration_s=num(data, "minutes", "Duration", 1, 2880) * 60,
+                    distance_m=km * 1000 if km else None,
+                    calories=num(data, "calories", "Calories", 0, 20000, required=False),
+                    avg_hr=num(data, "avg_hr", "Average heart rate", 25, 250, required=False),
+                    notes=text(data, "notes", "Notes", 4000))
+
+    def own_activity(con, aid):
+        row = con.execute("SELECT * FROM activities WHERE id=? AND user_id=?", (aid, g.uid)).fetchone()
+        return row or abort(404)
+
+    @app.post("/api/activities")
+    def add_activity():
+        fields = activity_fields(body())
+        with db.tx() as con:
+            aid = activities.upsert(con, g.uid, "manual", uuid.uuid4().hex, **fields)
+            activities.mark_duplicates(con, g.uid, fields["day"], fields["day"])
+        return jsonify(id=aid)
+
+    @app.get("/api/activities/<int:aid>")
+    def one_activity(aid):
+        with db.ro() as con:
+            own_activity(con, aid)
+            found = activities.fetch(con, g.uid, "AND a.id=?", (aid,)) or abort(404)
+            sets = [dict(r) for r in con.execute(
+                "SELECT ex_idx,exercise,kind,weight_kg,reps,distance_m,duration_s,rpe FROM sets "
+                "WHERE activity_id=? ORDER BY ex_idx,set_idx", (aid,))]
+            return jsonify(**found[0], sets=sets)
+
+    @app.put("/api/activities/<int:aid>")
+    def edit_activity(aid):
+        fields = activity_fields(body())
+        with db.tx() as con:
+            row = own_activity(con, aid)
+            if row["source"] != "manual":
+                raise Bad("Imported workouts are edited in the app they came from.")
+            activities.upsert(con, g.uid, "manual", row["ext_id"], **fields)
+            activities.mark_duplicates(con, g.uid, min(row["day"], fields["day"]), max(row["day"], fields["day"]))
+        return jsonify(ok=True)
+
+    @app.delete("/api/activities/<int:aid>")
+    def delete_activity(aid):
+        with db.tx() as con:
+            row = own_activity(con, aid)
+            if row["source"] == "manual":
+                con.execute("DELETE FROM activities WHERE id=?", (aid,))
+            else:  # hidden, not deleted: the next sync would bring it back
+                con.execute("UPDATE activities SET hidden=1 WHERE id=?", (aid,))
+            activities.mark_duplicates(con, g.uid, row["day"], row["day"])
+        return jsonify(ok=True)
+
+    # -- water, food, body, sleep --
+
+    @app.post("/api/water")
+    def add_water():
+        data = body()
+        ml, (ts, day) = num(data, "ml", "Amount", 1, 10000), moment(data)
+        with db.tx() as con:
+            cur = con.execute("INSERT INTO water (user_id,ext_id,source,day,ts,ml) VALUES (?,?,'manual',?,?,?)",
+                              (g.uid, uuid.uuid4().hex, day, ts, ml))
+            return jsonify(id=cur.lastrowid)
+
+    @app.post("/api/food")
+    def add_food():
+        data = body()
+        meal = data.get("meal")
+        if meal not in MEALS:
+            raise Bad("Pick a meal.")
+        ts, day = moment(data)
+        macros = [num(data, k, k.capitalize(), 0, 5000, required=False) for k in ("protein", "carbs", "fat")]
+        kcal = num(data, "kcal", "Calories", 0, 20000, required=False)
+        if kcal is None:
+            if not any(macros):
+                raise Bad("Enter calories, or at least one of protein, carbs and fat.")
+            p, c, f = (m or 0 for m in macros)
+            kcal = 4 * p + 4 * c + 9 * f
+        with db.tx() as con:
+            cur = con.execute(
+                "INSERT INTO food (user_id,ext_id,source,day,ts,meal,name,kcal,protein,carbs,fat) "
+                "VALUES (?,?,'manual',?,?,?,?,?,?,?,?)",
+                (g.uid, uuid.uuid4().hex, day, ts, meal, text(data, "name", "Name", required=True), kcal, *macros))
+            return jsonify(id=cur.lastrowid)
+
+    @app.get("/api/food/recent")
+    def recent_food():
+        with db.ro() as con:
+            return jsonify(foods=[dict(r) for r in con.execute(
+                "SELECT name,meal,kcal,protein,carbs,fat,MAX(ts) AS ts,COUNT(*) AS n FROM food "
+                "WHERE user_id=? AND name!='' GROUP BY name COLLATE NOCASE ORDER BY ts DESC LIMIT 200", (g.uid,))])
+
+    @app.post("/api/body")
+    def add_body():
+        data = body()
+        limits = {"weight": ("Weight", 20, 500), "body_fat": ("Body fat", 1, 80), "resting_hr": ("Resting heart rate", 20, 200)}
+        ts, day = moment(data)
+        values = {k: num(data, k, *limits[k], required=False) for k in limits}
+        if not any(values.values()):
+            raise Bad("Enter at least one value.")
+        with db.tx() as con:
+            for metric, value in values.items():
+                if value:
+                    ingest.put_sample(con, g.uid, metric, uuid.uuid4().hex, "manual", ts, day, value)
+        return jsonify(ok=True)
+
+    @app.post("/api/sleep")
+    def add_sleep():
+        data = body()
+        start, _ = moment(data, "start")
+        end, day = moment(data, "end")
+        if not (data.get("start") and data.get("end")) or not 0 < end - start <= 24 * 3600:
+            raise Bad("Waking up must be after going to bed, within 24 hours.")
+        with db.tx() as con:
+            con.execute("INSERT INTO sleep (user_id,ext_id,source,day,start_ts,end_ts) VALUES (?,?,'manual',?,?,?)",
+                        (g.uid, uuid.uuid4().hex, day, start, end))
+        return jsonify(ok=True)
+
+    @app.delete("/api/<any(water,food,sleep,samples):table>/<int:rid>")
+    def delete_row(table, rid):
+        with db.tx() as con:
+            if not con.execute(f"DELETE FROM {table} WHERE id=? AND user_id=?", (rid, g.uid)).rowcount:
+                abort(404)
+        return jsonify(ok=True)
+
+    # -- habits --
+
+    def habit_fields(data):
+        kind = data.get("kind")
+        if kind not in ("check", "count", "auto"):
+            raise Bad("Pick how the habit is tracked.")
+        metric = data.get("metric") if kind == "auto" else None
+        if kind == "auto" and metric not in stats.AUTO:
+            raise Bad("Pick what the habit follows.")
+        per_week = num(data, "per_week", "Times per week", 1, 7, required=False)
+        weekdays = int(num(data, "weekdays", "Days", 0, 127, required=False) or 0)
+        if not per_week and not weekdays:
+            raise Bad("Pick at least one day.")
+        return dict(name=text(data, "name", "Name", 80, required=True), icon=text(data, "icon", "Icon", 8),
+                    kind=kind, metric=metric, at_most=int(bool(data.get("at_most")) and kind != "check"),
+                    target=1 if kind == "check" else num(data, "target", "Target", 0.01, 1e6),
+                    unit=stats.AUTO[metric][1] if metric else text(data, "unit", "Unit", 20),
+                    weekdays=weekdays or 127, per_week=int(per_week) if per_week else None)
+
+    def own_habit(con, hid):
+        return con.execute("SELECT * FROM habits WHERE id=? AND user_id=?", (hid, g.uid)).fetchone() or abort(404)
+
+    @app.get("/api/habits")
+    def list_habits():
+        with db.ro() as con:
+            return jsonify(today=clock.today(), habits=stats.habits(con, g.uid, clock.today(), archived=True))
+
+    @app.post("/api/habits")
+    def add_habit():
+        f = habit_fields(body())
+        with db.tx() as con:
+            cur = con.execute(
+                f"INSERT INTO habits (user_id,created_day,sort,{','.join(f)}) VALUES (?,?,"
+                f"(SELECT COALESCE(MAX(sort),0)+1 FROM habits WHERE user_id=?),{','.join('?' * len(f))})",
+                (g.uid, clock.today(), g.uid, *f.values()))
+            return jsonify(id=cur.lastrowid)
+
+    @app.put("/api/habits/<int:hid>")
+    def edit_habit(hid):
+        f = habit_fields(body())
+        with db.tx() as con:
+            own_habit(con, hid)
+            con.execute(f"UPDATE habits SET {','.join(k + '=?' for k in f)} WHERE id=?", (*f.values(), hid))
+        return jsonify(ok=True)
+
+    @app.post("/api/habits/<int:hid>/archive")
+    def archive_habit(hid):
+        flag = int(bool(body().get("archived")))
+        with db.tx() as con:
+            own_habit(con, hid)
+            con.execute("UPDATE habits SET archived=? WHERE id=?", (flag, hid))
+        return jsonify(ok=True)
+
+    @app.post("/api/habits/order")
+    def order_habits():
+        ids = body().get("ids")
+        if not isinstance(ids, list):
+            raise Bad("Expected a list of habits.")
+        with db.tx() as con:
+            con.executemany("UPDATE habits SET sort=? WHERE id=? AND user_id=?",
+                            [(i, hid, g.uid) for i, hid in enumerate(ids) if isinstance(hid, int)])
+        return jsonify(ok=True)
+
+    @app.delete("/api/habits/<int:hid>")
+    def delete_habit(hid):
+        with db.tx() as con:
+            own_habit(con, hid)
+            con.execute("DELETE FROM habits WHERE id=?", (hid,))
+        return jsonify(ok=True)
+
+    @app.post("/api/habits/<int:hid>/log")
+    def log_habit(hid):
+        data = body()
+        day, value = a_day(data.get("date")), num(data, "value", "Value")
+        if day > clock.today():
+            raise Bad("That day has not happened yet.")
+        with db.tx() as con:
+            if own_habit(con, hid)["kind"] == "auto":
+                raise Bad("This habit fills itself in from your data.")
+            if value:
+                con.execute("INSERT INTO habit_logs VALUES (?,?,?) ON CONFLICT DO UPDATE SET value=excluded.value",
+                            (hid, day, value))
+            else:
+                con.execute("DELETE FROM habit_logs WHERE habit_id=? AND day=?", (hid, day))
+        return jsonify(ok=True)
+
+    # -- connections --
+
+    @app.put("/api/hevy")
+    def connect_hevy():
+        key = text(body(), "key", "API key", required=True)
+        try:
+            hevy.check_key(key)
+        except hevy.HevyError as err:
+            raise Bad(str(err)) from None
+        with db.tx() as con:
+            db.set_setting(con, g.uid, "hevy_key", key)
+            for k in ("hevy_cursor", "hevy_templates_at", "hevy_status"):
+                db.set_setting(con, g.uid, k, None)
+        # A first import can take minutes; do not hold the page for it.
+        threading.Thread(target=hevy.sync, args=(g.uid,), daemon=True).start()
+        return jsonify(ok=True)
+
+    @app.post("/api/hevy/sync")
+    def sync_hevy():
+        status = hevy.sync(g.uid)
+        if not status:
+            raise Bad("Hevy is not connected.")
+        return jsonify(status)
+
+    @app.delete("/api/hevy")
+    def disconnect_hevy():
+        with db.tx() as con:
+            for k in ("hevy_key", "hevy_cursor", "hevy_status"):
+                db.set_setting(con, g.uid, k, None)
+        return jsonify(ok=True)
+
+    @app.get("/api/hass/sensors")
+    def hass_sensors():
+        try:
+            return jsonify(sensors=hass.numeric_sensors())
+        except (OSError, ValueError, KeyError):
+            raise Bad("Home Assistant did not answer. Try again in a minute.") from None
+
+    @app.get("/api/phone/qr.svg")
+    def qr():
+        with db.ro() as con:
+            url = f"{lan_url(con)}/hook/{g.user['token']}"
+        link = f"hcwebhook://add?v=1&name=HealthDash&url={quote(url, safe='')}&types={quote(ingest.LINK_TYPES, safe='')}"
+        out = io.BytesIO()
+        segno.make(link, error="l").save(out, kind="svg", scale=5, border=4, dark="#000", light="#fff", xmldecl=False)
+        return app.response_class(out.getvalue(), mimetype="image/svg+xml")
+
+    @app.post("/api/phone/token")
+    def new_token():
+        with db.tx() as con:
+            con.execute("UPDATE users SET token=? WHERE id=?", (secrets.token_urlsafe(24), g.uid))
+        return jsonify(ok=True)
+
+    return app
+
+
+_host = None
+
+
+def hass_host():
+    """The address the phone can reach us on: the host of Home Assistant's internal URL."""
+    global _host
+    if _host is None and hass.available():
+        try:
+            _host = urlsplit(hass.core_config().get("internal_url") or "").hostname
+        except (OSError, ValueError):
+            pass
+    return _host or "homeassistant.local"
+
+
+def options():
+    try:
+        with open("/data/options.json", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
