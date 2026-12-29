@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.0.1
+
+- Corrected the Samsung Health steps: HC Webhook costs money in the Play Store and is free from GitHub
+
 ## 2.0.0
 
 - HealthDash now also runs on its own with Docker, without Home Assistant

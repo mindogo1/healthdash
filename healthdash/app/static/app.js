@@ -412,7 +412,7 @@ async function settings() {
       ps && h('p', { class: 'muted small' }, `Last delivery: ${n(total)} records${ps.skipped ? `, ${n(ps.skipped)} not understood` : ''}.`),
       h('p', { class: 'muted' }, 'Samsung has no web service to read from, so your phone sends the data through Android’s Health Connect.'),
       h('ol', { class: 'how' }, h('li', {}, 'In Samsung Health, open Settings, then Health Connect, and allow all data.'),
-        h('li', {}, 'Install the free, open-source app HC Webhook (Play Store or GitHub: mcnaveen/health-connect-webhook) and grant its permissions.'),
+        h('li', {}, 'Install the open-source app HC Webhook and grant its permissions. It is free as an APK from GitHub (mcnaveen/health-connect-webhook, under Releases) and paid in the Play Store.'),
         h('li', {}, 'In its Webhooks screen, choose Scan QR code and scan this:')),
       /\/\/(localhost|127\.|\[::1)/.test(phone.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. Enter this computer’s network address below, for example http://192.168.1.20:8098, and then scan.'),
       h('img', { class: 'qr', src: `api/phone/qr.svg?${Date.now()}`, alt: 'QR code with the webhook address', width: 250, height: 250 }),

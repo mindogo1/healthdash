@@ -32,8 +32,11 @@ Samsung has no web service that a server can read. The data takes this route ins
 Galaxy Watch → Samsung Health → Health Connect (part of Android) → HC Webhook app → HealthDash
 
 1. In Samsung Health: Settings → Health Connect, and allow all data.
-2. Install [HC Webhook](https://github.com/mcnaveen/health-connect-webhook), a free open-source app by another
-   developer, and grant its Health Connect permissions, including background access.
+2. Install HC Webhook, an open-source app by another developer, and grant its Health Connect permissions, including
+   background access. It is paid in the Play Store and free as an APK from its
+   [GitHub releases](https://github.com/mcnaveen/health-connect-webhook/releases), with the same sync features.
+   Android asks you to allow installing from your browser. The developer calls the GitHub version a beta; it does
+   not update itself unless you add it to [Obtainium](https://github.com/ImranR98/Obtainium).
 3. In HealthDash open Settings. In HC Webhook choose Webhooks → Scan QR code and scan the code.
 4. Choose an interval such as 30 minutes, save, and tap Sync Now.
 5. In Android's settings, exclude HC Webhook from battery optimisation, or syncs will be late.
