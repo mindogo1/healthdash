@@ -24,6 +24,7 @@ export const cache = {
 };
 
 export const healthConnect = Capacitor.getPlatform() === 'android' ? registerPlugin('Health') : null;
+export const alarms = Capacitor.getPlatform() === 'android' ? registerPlugin('Reminders') : null;
 
 export const deviceName = { android: 'Android phone', ios: 'iPhone' }[Capacitor.getPlatform()] || 'Browser';
 

@@ -15,6 +15,18 @@ anyone, and so could sign in as them.
 To open HealthDash outside Home Assistant, set a password under Settings → Your account, enter a port for 8099 in the
 app's network settings, and go to that port in a browser. The connection is plain HTTP: use it at home only.
 
+## Habit reminders
+
+Under Habits, add or edit a habit and choose **Remind me**: at set times (one or more a day) or at intervals between
+two times. The HealthDash app for Android shows the reminders, on time and also while it is closed or offline.
+
+- They come only on the days of the habit, and stop for the day once it is done. A habit with a number of times a week
+  is reminded of every day until that number is reached. A habit with "at most" as its goal is always reminded of.
+- Tick-off habits have a **Done** button on the reminder, small counts **+1**, and water **+250 ml**. The app passes
+  this on to HealthDash the next time you open it.
+- The app learns of changes made elsewhere, in a browser or by your watch, only when it is opened.
+- If reminders stay away, open Android's settings for HealthDash, and set battery use to Unrestricted.
+
 ## Nutrition
 
 The BMR calculator uses the Mifflin-St Jeor formula, or Katch-McArdle if you know your body fat. BMR times an activity
@@ -48,8 +60,8 @@ Good to know:
   while you slept. It needs a recorded night with at least three hours of heart rate, and can differ from Samsung's number
   by a few beats. A value from another app, or one you enter yourself, is used instead.
 - The app only reads, with one exception that you turn on yourself: Settings → Health Connect → Send water adds the
-  water you log in HealthDash to Health Connect, and follows when you change or delete it. In Android's Health Connect
-  settings, Samsung Health needs permission to read hydration. Turning it off leaves what was already sent.
+  water you log in HealthDash to Health Connect, and follows when you change or delete it. Samsung Health does not read water
+  from there (December 2026), but other apps do. Turning it off leaves what was already sent.
 - Cycle and sexual health data is never read.
 
 ### Older data

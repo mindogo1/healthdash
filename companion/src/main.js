@@ -1,12 +1,15 @@
 // Starts HealthDash's own pages on top of the offline connection.
 import { h, $, platform, toast, clockTime, ago, dayName } from '../../healthdash/app/static/dom.js';
 import * as F from '../../healthdash/app/static/forms.js';
-import { connect } from './offline.js';
+import { connect, dayOf } from './offline.js';
 import { healthSync } from './health.js';
-import { http, store, cache, deviceName, healthConnect, listen } from './native.js';
+import { reminders } from './remind.js';
+import { http, store, cache, deviceName, healthConnect, alarms, listen } from './native.js';
 
 const health = healthConnect && healthSync({ plugin: healthConnect, store });
-const app = connect({ http, store, cache, onChange: bar, health: health?.send, water: health?.water });
+const app = connect({ http, store, cache, onChange: s => { bar(s); clearTimeout(soon); soon = setTimeout(() => remind?.update().catch(() => {}), 300); }, health: health?.send, water: health?.water });
+const remind = alarms && reminders({ plugin: alarms, store, app });
+let soon;
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 let offered = null; // a scanned pairing link
 
@@ -20,6 +23,7 @@ function bar(s = app.status()) {
 }
 
 async function syncNow() {
+  if (await remind?.take().catch(() => 0)) platform.reload?.(); // ticked off on a reminder
   const before = app.status().waiting, news = await app.sync(), s = app.status();
   if (s.skipped) { toast(`${plural(s.skipped, 'change was', 'changes were')} skipped: HealthDash had a newer one, or the entry was deleted there.`); app.seenSkipped(); }
   // Not while something is being filled in.
@@ -83,8 +87,8 @@ function healthCard() {
       : [s.error && h('p', { class: 'err' }, s.error), p(`${s.allowed.length} of ${s.wanted} types of data allowed${s.count == null ? '' : `, ${plural(s.count, 'record', 'records')} sent last time`}. Read while the app is open.`),
         h('div', { class: 'actions' }, button('Turn off', health.off, 'danger'), s.allowed.length < s.wanted && button('Allow more', turnOn),
           button('Read now', async () => { health.hurry(); const now = await syncNow(); if (!now.online) throw new Error('HealthDash cannot be reached from here.'); }, 'primary')),
-        h('h3', {}, 'Water'), p(s.sending ? 'The water you log in HealthDash is added to Health Connect, where Samsung Health can pick it up. Changes and deletions follow.'
-          : 'Add the water you log in HealthDash to Health Connect, so that Samsung Health can pick it up?'),
+        h('h3', {}, 'Water'), p(s.sending ? 'The water you log in HealthDash is added to Health Connect for your other apps. Changes and deletions follow. Samsung Health does not read water from there.'
+          : 'Add the water you log in HealthDash to Health Connect, for other apps to read? Samsung Health does not read water from there.'),
         h('div', {}, s.sending ? button('Stop sending water', () => health.sendWater(false)) : button('Send water', sendWater))]).filter(Boolean));
   }
   fill().catch(x => { box.textContent = x.message; });
@@ -126,7 +130,35 @@ function link(url) {
   else { const { url: to } = offered; offered = null; move(platform.reload, to); } // the same HealthDash somewhere else
 }
 
-Object.assign(platform, { api: app.api, pairing, menu, health: healthCard });
+function remindCard() {
+  if (!remind) return null;
+  const box = h('section', { class: 'card stack' });
+  const button = (text, work, kind = '') => h('button', { class: `btn ${kind}`, async onclick(e) {
+    e.target.disabled = true;
+    try { await work(); } catch (x) { toast(x.message); }
+    draw();
+  } }, text);
+  async function draw() {
+    const s = await remind.status(), p = text => h('p', { class: 'muted small' }, text);
+    const at = s.next && new Date(s.next);
+    box.replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Reminders')),
+      s.next ? h('p', {}, `Next: ${s.title}, ${dayName(dayOf(at)).replace('Today', 'today')} at ${clockTime(s.next / 1000)}`) : p('None set. Under Habits, tap Edit on a habit and choose Remind me.'),
+      ...(s.allowed ? [p('They also come with the app closed. If they stay away, open Android’s settings for HealthDash and set battery use to Unrestricted.'),
+        h('div', { class: 'actions' }, button('Android settings', () => alarms.settings()), button('Send a test', () => alarms.test()))]
+        : [p('Android does not let HealthDash show notifications yet.'), h('div', { class: 'actions' }, button('Allow notifications', async () => { if (!(await alarms.allow()).allowed) await alarms.settings(); }, 'primary'))]));
+  }
+  draw().catch(() => {});
+  return box;
+}
+
+/* A changed habit has to reach the phone's reminders at once: the app may be closed right after. */
+async function api(path, method, data) {
+  const out = await app.api(path, method, data);
+  if (remind && method !== 'GET' && /^habits(\/\d+(\/archive)?)?$/.test(path)) app.sync().catch(() => {});
+  return out;
+}
+
+Object.assign(platform, { api, pairing, menu, health: () => [healthCard(), remindCard()] });
 $('sync').onclick = () => menu(() => platform.render());
 start();
 async function start() {

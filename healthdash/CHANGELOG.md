@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.6.0
+
+- Reminders for habits: once a day, several times a day, or at intervals, such as every 2 hours from 09:00 to 21:00.
+  Set them when you add or edit a habit
+- The app for Android (1.3.0) shows them, also while it is closed, and stops for the day once the habit is done. A
+  habit can be ticked off, and 250 ml of water added, on the reminder itself
+- Corrected: Samsung Health does not read water from Health Connect, though other apps do
+
 ## 2.5.0
 
 - The app for Android (1.2.0) can add the water you log in HealthDash to Health Connect, from where Samsung Health can

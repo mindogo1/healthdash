@@ -280,6 +280,22 @@ def test_streak_on_a_day_off(api, monkeypatch):
     assert h["streak"] == 2 and h["due"] is False
 
 
+def test_habit_reminders(user, api):
+    hid = habit(api, remind={"times": ["18:00", "08:30", "08:30"]})
+    assert only(api)["remind"] == {"times": ["08:30", "18:00"]}
+    base = {"name": "Read", "kind": "check", "weekdays": 127}
+    assert api.put(f"/api/habits/{hid}", json=base).status_code == 200  # an older phone app knows no reminders
+    assert only(api)["remind"] == {"times": ["08:30", "18:00"]}
+    every = {"every": 120, "from": "09:00", "to": "21:00"}
+    api.put(f"/api/habits/{hid}", json={**base, "remind": every})
+    assert only(api)["remind"] == every
+    for bad in ({"times": []}, {"times": ["25:00"]}, {"times": "08:00"}, {"times": [""]}, [1], {**every, "to": "09:00"},
+                {**every, "every": 1}, {"every": 60}):
+        assert api.put(f"/api/habits/{hid}", json={**base, "remind": bad}).status_code == 400, bad
+    api.put(f"/api/habits/{hid}", json={**base, "remind": None})
+    assert only(api)["remind"] is None
+
+
 def test_automatic_habits_follow_data(user, api):
     habit(api, name="Steps", kind="auto", metric="steps", target=8000)
     send(user["id"], steps=[steps(9000, "2026-03-20T00:00:00+02:00", "2026-03-20T20:00:01.5+02:00")])

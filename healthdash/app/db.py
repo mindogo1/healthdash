@@ -154,6 +154,9 @@ MIGRATIONS = [
     """
     CREATE INDEX samples_heart ON samples (user_id, ts, value) WHERE type='heart_rate';
     """,
+    """
+    ALTER TABLE habits ADD COLUMN remind TEXT;  -- json, see reminder() in web.py
+    """,
 ]
 
 DEFAULTS = {

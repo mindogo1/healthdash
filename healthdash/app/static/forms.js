@@ -1,4 +1,5 @@
 import { h, $, api, toast, toDay, n, dayName, clockTime, mins } from './dom.js';
+import { EVERY, list as reminderTimes } from './remind.js';
 
 const dialog = $('dialog');
 dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
@@ -163,6 +164,30 @@ export function habitForm(ctx, done, habit) {
     h('button', { type: 'button', 'aria-label': d, 'aria-pressed': String(!!(weekdays >> i & 1)), onclick(e) {
       weekdays ^= 1 << i; e.currentTarget.setAttribute('aria-pressed', String(!!(weekdays >> i & 1)));
     } }, d.slice(0, 2))));
+  const r = x.remind, how = cell({ key: 'how', label: 'Remind me', type: 'select', value: !r ? '' : r.times ? 'times' : 'every', onchange: reminders,
+    options: { '': 'Never', times: 'At set times', every: 'At intervals' } });
+  const time = (value, label) => h('input', { type: 'time', class: 'in', value, required: true, 'aria-label': label, onchange: reminders });
+  const slots = h('div', { class: 'slots' }, (r?.times || ['09:00']).map(slot));
+  const add = h('button', { type: 'button', class: 'btn quiet', onclick() { const t = slot('18:00'); slots.append(t); t.firstChild.focus(); reminders(); } }, 'Add a time');
+  function slot(value) {
+    const row = h('div', {}, time(value, 'Time'), h('button', { type: 'button', class: 'btn icon quiet', 'aria-label': 'Remove this time', onclick() { row.remove(); reminders(); } }, '✕'));
+    return row;
+  }
+  const every = cell({ key: 'every', label: 'Every', type: 'select', value: r?.every || 120, onchange: reminders, options: { ...EVERY, ...(r?.every && !EVERY[r.every] ? { [r.every]: `${r.every} minutes` } : {}) } });
+  const from = time(r?.from || '09:00', 'First reminder'), to = time(r?.to || '21:00', 'Last reminder');
+  const span = h('div', { class: 'row' }, h('label', { class: 'f grow' }, 'From', from), h('label', { class: 'f grow' }, 'Until', to));
+  const note = h('p', { class: 'muted small' });
+  function remind() {
+    if (how.input.value === 'times') return { times: [...slots.children].map(q => q.firstChild.value).filter(Boolean) };
+    return how.input.value === 'every' ? { every: +every.input.value, from: from.value, to: to.value } : null;
+  }
+  function reminders() {
+    const v = remind(), all = v && (v.times || v.from && v.to) ? reminderTimes(v) : '';
+    slots.hidden = add.hidden = !v?.times; every.hidden = span.hidden = !v?.every; note.hidden = !v;
+    for (const b of slots.querySelectorAll('button')) b.hidden = slots.children.length < 2;
+    note.textContent = `${v?.every && all ? `At ${all}. ` : ''}The HealthDash app on your Android phone reminds you, and stops for the day once the habit is done.`;
+  }
+  reminders();
   // Start from the daily goal: a target left over from ticking off would be 1 ml of water.
   function follow() {
     if (parts.kind.input.value === 'auto') parts.target.input.value = ctx.goals[parts.metric.input.value] || 1;
@@ -179,9 +204,9 @@ export function habitForm(ctx, done, habit) {
   open(habit ? 'Edit habit' : 'New habit', form({
     parts: [{ key: 'name', label: 'Name', value: x.name, placeholder: 'Read, stretch, no sugar…' },
       { key: 'icon', label: 'Emoji, optional', value: x.icon },
-      parts.kind, parts.metric, parts.dir, parts.target, parts.unit, parts.freq, days, parts.per],
+      parts.kind, parts.metric, parts.dir, parts.target, parts.unit, parts.freq, days, parts.per, how, slots, add, every, span, note],
     save: v => send(habit ? `habits/${x.id}` : 'habits', habit ? 'PUT' : 'POST', {
-      ...v, weekdays, per_week: v.freq === 'week' ? v.per_week : null, at_most: !!v.at_most,
+      ...v, weekdays, per_week: v.freq === 'week' ? v.per_week : null, at_most: !!v.at_most, remind: remind(),
     }, 'Habit saved', done),
   }));
 }

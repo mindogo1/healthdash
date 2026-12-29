@@ -2,6 +2,7 @@ import { h, s, $, api, platform, setPerson, toast, shift, toDate, dayName, clock
 import { olderData } from './samsung.js';
 import { chart, byWeek, ring, heatmap, hideTip, spark } from './charts.js';
 import * as F from './forms.js';
+import { say } from './remind.js';
 import { nutrition } from './nutrition.js';
 
 const main = $('main');
@@ -190,7 +191,7 @@ async function habits() {
     !live.length && h('section', { class: 'card' }, h('p', { class: 'empty' }, 'No habits yet. Automatic habits, such as 8,000 steps or 3 workouts a week, fill themselves in from your data.')),
     h('div', { class: 'cols' }, live.map((q, i) => h('section', { class: 'card' },
       h('div', { class: 'row' }, h('span', { css: { 'font-size': '22px' }, 'aria-hidden': 'true' }, q.icon || '•'),
-        h('div', { class: 'grow' }, h('h2', {}, q.name), h('p', { class: 'muted small' }, when(q) + what(q)))),
+        h('div', { class: 'grow' }, h('h2', {}, q.name), h('p', { class: 'muted small' }, when(q) + what(q)), q.remind && h('p', { class: 'muted small' }, `Reminder: ${say(q.remind)}`))),
       h('div', { class: 'facts' }, h('div', {}, h('b', {}, units(q.streak, q.unit_streak)), h('span', {}, 'Current streak')), h('div', {}, h('b', {}, units(q.best, q.unit_streak)), h('span', {}, 'Best streak')),
         h('div', {}, h('b', {}, q.rate == null ? '–' : `${Math.round(q.rate * 100)}%`), h('span', {}, 'Last 30 days'))),
       heatmap(q, day),

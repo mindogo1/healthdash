@@ -17,8 +17,8 @@ const RETRY_MS = 20000, KEEP_SENT = 50, GIVE_UP = 5;
 
 const pad = n => String(n).padStart(2, '0');
 export const dayOf = date => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-const move = (day, by) => { const [y, m, d] = day.split('-').map(Number); return dayOf(new Date(y, m - 1, d + by)); };
-const weekday = day => { const [y, m, d] = day.split('-').map(Number); return (new Date(y, m - 1, d).getDay() + 6) % 7; };
+export const shiftDay = (day, by) => { const [y, m, d] = day.split('-').map(Number); return dayOf(new Date(y, m - 1, d + by)); };
+export const weekday = day => { const [y, m, d] = day.split('-').map(Number); return (new Date(y, m - 1, d).getDay() + 6) % 7; };
 const num = v => v == null || v === '' ? null : Number(v);
 const fail = (message, more) => Object.assign(new Error(message), more);
 const copy = x => JSON.parse(JSON.stringify(x));
@@ -267,6 +267,9 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
     return edit ? { ...data, ...activity(edit, types), id: data.id } : data;
   }
 
+  /* What this phone knows right now, without asking HealthDash. */
+  const local = path => { const data = known(path); return data && overlay(path, data); };
+
   function api(path, method = 'GET', data) {
     if (method === 'GET') return read(path);
     const own = OWN_ROW.exec(path);
@@ -321,7 +324,7 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
 
   const seenSkipped = () => { skipped = 0; };
 
-  return { load, api, sync, pair, move, unpair, discard, seenSkipped, status };
+  return { load, api, local, sync, pair, move, unpair, discard, seenSkipped, status };
 }
 
 // ---- showing what is still waiting ----
@@ -387,12 +390,12 @@ export function withEaten(v, queue, today) {
 
 /* A day this phone has never loaded: the habits are known, the rest is empty. */
 export function blankDay(near, day, today) {
-  const strip = [], end = day >= move(today, -6) ? today : move(day, 3); // like day_data in web.py
+  const strip = [], end = day >= shiftDay(today, -6) ? today : shiftDay(day, 3); // like day_data in web.py
   for (let i = -6; i <= 0; i++) {
-    const at = move(end, i);
+    const at = shiftDay(end, i);
     strip.push(near.strip.find(q => q.day === at) || { day: at, done: 0, due: near.habits.filter(h => !h.per_week && h.weekdays >> weekday(at) & 1).length });
   }
-  const sameWeek = move(day, -weekday(day)) === move(near.day, -weekday(near.day));
+  const sameWeek = shiftDay(day, -weekday(day)) === shiftDay(near.day, -weekday(near.day));
   return { day, today, strip, summary: { day, active_min: 0, workouts: 0 }, last: copy(near.last), activities: [], water: [], food: [], sleep: [],
     habits: near.habits.map(h => ({ ...h, value: 0, done: false, due: !!h.per_week || !!(h.weekdays >> weekday(day) & 1), week_done: sameWeek ? h.week_done : 0 })) };
 }

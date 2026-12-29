@@ -740,6 +740,29 @@ def ui_app(phones_only=False):
 
     # -- habits --
 
+    def reminder(r):
+        """{"times": ["08:00", ...]} or {"every": 120, "from": "09:00", "to": "21:00"}, as json; None for no reminders."""
+        if not r:
+            return None
+        if not isinstance(r, dict):
+            raise Bad("Pick when to be reminded.")
+
+        def hhmm(v):
+            if not isinstance(v, str) or not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", v, re.ASCII):
+                raise Bad("Enter the time of every reminder.")
+            return v
+
+        if "every" in r:
+            out = {"every": int(num(r, "every", "Every", 15, 720)), "from": hhmm(r.get("from")), "to": hhmm(r.get("to"))}
+            if out["from"] >= out["to"]:
+                raise Bad("The last reminder has to be later than the first.")
+        else:
+            times = r.get("times")
+            if not isinstance(times, list) or not 1 <= len(times) <= 48:
+                raise Bad("Add at least one time for the reminder.")
+            out = {"times": sorted({hhmm(t) for t in times})}
+        return json.dumps(out)
+
     def habit_fields(data):
         kind = data.get("kind")
         if kind not in ("check", "count", "auto"):
@@ -755,7 +778,9 @@ def ui_app(phones_only=False):
                     kind=kind, metric=metric, at_most=int(bool(data.get("at_most")) and kind != "check"),
                     target=1 if kind == "check" else num(data, "target", "Target", 0.01, 1e6),
                     unit=stats.AUTO[metric][1] if metric else text(data, "unit", "Unit", 20),
-                    weekdays=weekdays or 127, per_week=int(per_week) if per_week else None)
+                    weekdays=weekdays or 127, per_week=int(per_week) if per_week else None,
+                    # A phone app from before there were reminders does not send any: keep them.
+                    **({"remind": reminder(data["remind"])} if "remind" in data else {}))
 
     def own_habit(con, hid):
         return con.execute("SELECT * FROM habits WHERE id=? AND user_id=?", (hid, g.uid)).fetchone() or abort(404)

@@ -1,4 +1,6 @@
 """Day summaries, habit progress and strength numbers. Read-only."""
+import json
+
 from . import activities, clock
 
 TOTALS = ("steps", "distance", "floors", "active_kcal", "total_kcal")
@@ -172,6 +174,7 @@ def habits(con, uid, day, history=182, archived=False):
         else:
             values = {r["day"]: r["value"] for r in con.execute(
                 "SELECT day,value FROM habit_logs WHERE habit_id=? AND day>=? AND value!=0", (h["id"], start))}
+        h["remind"] = json.loads(h["remind"]) if h["remind"] else None
         h["value"] = values.get(day) or 0
         h["done"] = _done(h, h["value"])
         h["due"] = bool(h["per_week"]) or bool(h["weekdays"] >> clock.weekday(day) & 1)
