@@ -27,10 +27,11 @@ export const api = (path, method = 'GET', data) => (platform.api || fromServer)(
 
 async function fromServer(path, method, data) {
   let res;
+  const file = data instanceof Blob;
   try {
     res = await fetch('api/' + path, {
-      method, headers: { 'X-Requested-With': 'HealthDash', ...(person ? { 'X-Person': person } : {}), ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      body: data === undefined ? undefined : JSON.stringify(data),
+      method, headers: { 'X-Requested-With': 'HealthDash', ...(person ? { 'X-Person': person } : {}), ...(data === undefined ? {} : { 'Content-Type': file ? 'application/octet-stream' : 'application/json' }) },
+      body: data === undefined || file ? data : JSON.stringify(data),
     });
   } catch { throw new Error('No connection to HealthDash.'); }
   const out = await res.json().catch(() => ({}));

@@ -1,4 +1,6 @@
 """Workouts from every source, and the rule for one session recorded twice."""
+from . import clock
+
 
 TYPES = {
     "strength": "Strength", "run": "Run", "swim": "Swim", "walk": "Walk", "hike": "Hike",
@@ -56,6 +58,8 @@ def _same_session(a, b):
         return False
     if a["type"] == b["type"]:
         return True
+    if a["source"] == b["source"] == "hc" and a["ext_id"].startswith("samsung:") != b["ext_id"].startswith("samsung:"):
+        return True  # one watch, twice: from Samsung's export and through Health Connect, which name some types differently
     return "hevy" in (a["source"], b["source"]) and a["type"] in GYM and b["type"] in GYM
 
 
@@ -66,11 +70,12 @@ def mark_duplicates(con, uid, d0, d1):
         "SELECT * FROM activities WHERE user_id=? AND day BETWEEN date(?,'-1 day') AND date(?,'+1 day')",
         (uid, d0, d1)).fetchall()
     rows.sort(key=lambda r: (PRIORITY[r["source"]], -(r["distance_m"] or 0), -r["duration_s"], r["id"]))
-    kept = []
+    kept = {}
     for r in rows:
-        owner = next((k["id"] for k in kept if _same_session(k, r)), None)
+        near = [k for n in (-1, 0, 1) for k in kept.get(clock.shift(r["day"], n), ())]
+        owner = next((k["id"] for k in near if _same_session(k, r)), None)
         if owner is None:
-            kept.append(r)
+            kept.setdefault(r["day"], []).append(r)
         if owner != r["dup_of"]:
             con.execute("UPDATE activities SET dup_of=? WHERE id=?", (owner, r["id"]))
 
@@ -86,7 +91,7 @@ def fetch(con, uid, where="", args=(), limit=None):
     sql = (f"SELECT a.id,a.source,a.type,a.title,a.start_ts,a.day,a.duration_s,a.notes,{fill}, "
            "(SELECT COUNT(*) FROM sets s WHERE s.activity_id=a.id) AS n_sets, "
            "(SELECT SUM(s.weight_kg*s.reps) FROM sets s WHERE s.activity_id=a.id AND s.kind!='warmup') AS volume_kg, "
-           "(SELECT GROUP_CONCAT(d.source) FROM activities d WHERE d.dup_of=a.id) AS also "
+           "(SELECT GROUP_CONCAT(d.source) FROM activities d WHERE d.dup_of=a.id AND d.source!=a.source) AS also "
            f"FROM activities a WHERE {VISIBLE} {where} ORDER BY a.start_ts DESC")
     if limit:
         sql += f" LIMIT {int(limit)}"

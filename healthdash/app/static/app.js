@@ -1,4 +1,5 @@
 import { h, s, $, api, platform, setPerson, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
+import { olderData } from './samsung.js';
 import { chart, byWeek, ring, heatmap, hideTip, spark } from './charts.js';
 import * as F from './forms.js';
 import { nutrition } from './nutrition.js';
@@ -414,7 +415,8 @@ async function settings() {
     h('p', { class: 'muted' }, 'The HealthDash app reads your steps, sleep, heart rate and workouts from Health Connect, a part of Android that Samsung Health shares its data with.'),
     h('ol', { class: 'how' }, h('li', {}, 'Connect your Android phone under Phone app.'),
       h('li', {}, 'On the phone, open Samsung Health, then Settings, Health Connect, and allow all data.'),
-      h('li', {}, 'In the HealthDash app, open Settings and turn on Health Connect.'))));
+      h('li', {}, 'In the HealthDash app, open Settings and turn on Health Connect.')),
+    olderData(ctx.samsung, reload)));
 
   let hassCard = null;
   if (hass.available) {

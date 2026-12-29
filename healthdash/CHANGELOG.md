@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0
+
+- Older Samsung Health data: import the export of Samsung Health ("Download personal data") in Settings. It brings steps,
+  distance, calories, sleep, heart rate, workouts, weight, water, food and more from before Health Connect
+- An import can be repeated and removed again, and what Health Connect also sends is not counted twice
+
 ## 2.2.0
 
 - Samsung Health without another app: the HealthDash app for Android (1.1.0) reads Health Connect itself. Turn it on in

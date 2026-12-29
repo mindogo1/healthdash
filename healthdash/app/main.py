@@ -8,7 +8,7 @@ import time
 
 from waitress import serve
 
-from . import clock, db, hass, hevy, web
+from . import clock, db, hass, hevy, samsung, web
 
 log = logging.getLogger("healthdash")
 
@@ -41,6 +41,7 @@ def main():
             log.warning("Could not read the time zone from Home Assistant (%s); using UTC", err)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # how Docker and Home Assistant stop the app
     db.migrate()
+    samsung.clean_up()
     opts = web.options()
     log.info("HealthDash %s, database %s, time zone %s", web.VERSION, db.DB_PATH, clock.TZ)
     threading.Thread(target=background, args=(opts["hevy_sync_minutes"],), daemon=True).start()

@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 .pytest_cache/
 *.db
+
+# Exports of Samsung Health are personal
+samsunghealth_*
+com.samsung.*.csv

@@ -24,6 +24,10 @@ READINGS = {
 STAGES = {"1": "awake_s", "7": "awake_s", "3": "awake_s", "2": "light_s", "4": "light_s",
           "5": "deep_s", "6": "rem_s"}
 
+# What came from Samsung's own export instead (samsung.py): the start of ext_id, and the origin of samples.
+MARK = "samsung"
+IMPORTED = "substr(ext_id,1,8)='samsung:'"
+
 UPSERT = ("INSERT INTO samples (user_id,type,key,ext_id,origin,ts,day,value,lo,hi) VALUES (?,?,?,?,?,?,?,?,?,?) "
           "ON CONFLICT(user_id,type,key) DO UPDATE SET ts=excluded.ts, day=excluded.day, value=excluded.value, "
           "lo=excluded.lo, hi=excluded.hi, origin=excluded.origin, ext_id=excluded.ext_id")
@@ -80,6 +84,18 @@ def _exercise(con, uid, rec, when):
         duration_s=float(rec["duration_seconds"]), distance_m=rec.get("distance_meters"),
         steps=rec.get("steps"), avg_hr=rec.get("avg_heart_rate_bpm"), max_hr=rec.get("max_heart_rate_bpm"))
     return day
+
+
+def drop_copies(con, uid):
+    """What Health Connect delivers replaces the imported copy of it. Only for what is added up or listed: of steps the
+    best source counts, and workouts know their duplicates."""
+    for table in ("water", "food"):
+        con.execute(f"DELETE FROM {table} WHERE user_id=? AND {IMPORTED} AND day IN "
+                    f"(SELECT day FROM {table} WHERE user_id=? AND source='hc' AND NOT {IMPORTED})", (uid, uid))
+    con.execute("DELETE FROM sleep WHERE id IN (SELECT a.id FROM sleep a JOIN sleep b ON b.user_id=a.user_id "
+                "AND b.day BETWEEN date(a.day,'-1 day') AND date(a.day,'+1 day') AND b.source='hc' "
+                "AND substr(b.ext_id,1,8)!='samsung:' AND b.start_ts<a.end_ts AND b.end_ts>a.start_ts "
+                "WHERE a.user_id=? AND substr(a.ext_id,1,8)='samsung:')", (uid,))
 
 
 def ingest(uid, payload):
@@ -153,6 +169,7 @@ def ingest(uid, payload):
                         log.warning("Skipped a %s record: %s: %s", key, type(err).__name__, err)
         if workout_days:
             activities.mark_duplicates(con, uid, min(workout_days), max(workout_days))
+        drop_copies(con, uid)
         db.set_setting(con, uid, "hc_status", {"at": time.time(), "counts": counts, "skipped": skipped,
                                                "app_version": str(payload.get("app_version", ""))[:40]})
     return {"stored": counts, "skipped": skipped}

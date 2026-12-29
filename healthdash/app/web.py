@@ -12,7 +12,7 @@ import segno
 from flask import Flask, abort, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import accounts, activities, clock, db, hass, hevy, ingest, nutrition, stats, trends
+from . import accounts, activities, clock, db, hass, hevy, ingest, nutrition, samsung, stats, trends
 
 DEV = os.environ.get("HEALTHDASH_DEV") == "1"
 INGRESS_PROXY = "172.30.32.2"
@@ -201,7 +201,7 @@ def ui_app(phones_only=False):
             return jsonify(error="Please sign in.", setup=first and not phones_only), 401
         g.uid = g.user["id"]
         # A lost phone must not be able to take over the account.
-        if g.phone and request.path.startswith(("/api/password", "/api/people", "/api/phones")):
+        if g.phone and request.path.startswith(("/api/password", "/api/people", "/api/phones", "/api/samsung")):
             abort(403, "Do this in HealthDash in a browser.")
         # A page left open while somebody else signed in must not write into their data.
         page = request.headers.get("X-Person")
@@ -279,6 +279,51 @@ def ui_app(phones_only=False):
     def health():
         """What the companion app read from Health Connect."""
         return jsonify(ingest.ingest(g.uid, body()))
+
+    # -- the export of Samsung Health --
+    # It can be hundreds of megabytes, and Home Assistant passes on 16 MB at once, so it arrives in pieces.
+
+    def importing(first):
+        request.max_content_length = 12 * 1024 * 1024
+        if samsung.busy(g.uid):
+            raise Bad("An import is already running.")
+        file = samsung.path(g.uid)
+        if first:
+            samsung.discard(g.uid)
+        elif not os.path.exists(file):
+            raise Bad("The upload was interrupted. Please start again.")
+        elif os.path.getsize(file) > samsung.LIMIT:
+            samsung.discard(g.uid)
+            raise Bad("That is more than 2 GB. Choose the folder instead: then only what is needed is uploaded.")
+        return file
+
+    @app.post("/api/samsung/piece")
+    def import_piece():
+        at = request.args.get("at", type=int)
+        file = importing(at == 0)
+        with open(file, "ab") as f:
+            if f.tell() != at:
+                raise Bad("The upload was interrupted. Please start again.")
+            f.write(request.get_data())
+        return jsonify(ok=True)
+
+    @app.post("/api/samsung")
+    def import_start():
+        importing(False)
+        samsung.start(g.uid)
+        return jsonify(ok=True)
+
+    @app.get("/api/samsung")
+    def import_status():
+        with db.ro() as con:
+            return jsonify(status=samsung.status(con, g.uid))
+
+    @app.delete("/api/samsung")
+    def import_remove():
+        if samsung.busy(g.uid):
+            raise Bad("An import is already running.")
+        samsung.remove(g.uid)
+        return jsonify(ok=True)
 
     @app.post("/api/unpair")
     def unpair_self():
@@ -372,6 +417,7 @@ def ui_app(phones_only=False):
                 types=activities.TYPES, auto=stats.AUTO, meals=MEALS,
                 hevy={"connected": bool(get("hevy_key")), "status": get("hevy_status")},
                 phone={"base": lan_url(con), "status": get("hc_status")},
+                samsung=samsung.status(con, g.uid),
                 hass={"available": hass.available(), "map": get("ha_map"), "status": get("ha_status"),
                       "weight_tolerance": get("weight_tolerance"),
                       "metrics": {k: v[0] for k, v in hass.METRICS.items()}})

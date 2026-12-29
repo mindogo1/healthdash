@@ -37,7 +37,7 @@ Galaxy Watch → Samsung Health → Health Connect (part of Android) → HealthD
 
 Good to know:
 
-- The first time it reads the last 30 days, which is as far back as Android allows. After that it sends what is new
+- The first time it reads the last 30 days. For everything before, see below. After that it sends what is new
   whenever the app is open. It does not read while the app is closed; the next time you open it, it catches up.
 - The address works on your home network. To sync away from home, use Tailscale on the phone and enter Home
   Assistant's Tailscale address, with the port, in the app: tap your initial, then Change address.
@@ -45,6 +45,23 @@ Good to know:
 - The connection is plain HTTP. Do not forward the port on your router. Through it, only phones you connected can read
   or add anything.
 - Cycle and sexual health data is never read.
+
+### Older data
+
+The app reads only recent data from Health Connect. Samsung Health's own export goes back further:
+
+1. In Samsung Health on the phone: Settings → Download personal data. It saves a folder or a ZIP file on the phone, usually
+   under Download → Samsung Health.
+2. Copy it to your computer, for example over USB or with Quick Share.
+3. Open HealthDash there, go to Settings → Samsung Health → Older data, and choose the ZIP file or the folder.
+
+It imports steps, distance, floors, calories, sleep, heart rate, heart rate variability, blood oxygen, respiratory rate,
+skin temperature, weight, body fat, workouts, water and food. Anything else in the export is ignored, and the file is
+deleted once it is read.
+
+You can import a newer export later: it updates what is there. Remove import takes out everything that came from exports
+and keeps what Health Connect sent. Samsung does not document the export, so if something is missing, the message after
+the import and HealthDash's log say what was not understood.
 
 ## Hevy
 
