@@ -17,16 +17,20 @@ export const h = (tag, props, ...kids) => make(document.createElement(tag), prop
 export const s = (tag, props, ...kids) => make(document.createElementNS(SVG, tag), props, kids);
 export const $ = id => document.getElementById(id);
 
+// Sent along with every request, so a page left open cannot write into the data of whoever signed in later.
+let person;
+export const setPerson = id => { person = id; };
+
 export async function api(path, method = 'GET', data) {
   let res;
   try {
     res = await fetch('api/' + path, {
-      method, headers: data === undefined ? {} : { 'Content-Type': 'application/json' },
+      method, headers: { 'X-Requested-With': 'HealthDash', ...(person ? { 'X-Person': person } : {}), ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: data === undefined ? undefined : JSON.stringify(data),
     });
-  } catch { throw new Error('No connection to Home Assistant.'); }
+  } catch { throw new Error('No connection to HealthDash.'); }
   const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(out.error || `Something went wrong (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(out.error || `Something went wrong (${res.status}).`), { status: res.status, setup: out.setup });
   return out;
 }
 

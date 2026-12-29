@@ -1,4 +1,4 @@
-"""HTTP. Two apps: the dashboard behind Home Assistant ingress, and a tiny LAN endpoint for the phone."""
+"""HTTP. Two apps: the dashboard, and a tiny endpoint on its own port for the phone."""
 import hmac
 import io
 import json
@@ -13,7 +13,7 @@ import segno
 from flask import Flask, abort, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import activities, clock, db, hass, hevy, ingest, stats, trends
+from . import accounts, activities, clock, db, hass, hevy, ingest, nutrition, stats, trends
 
 DEV = os.environ.get("HEALTHDASH_DEV") == "1"
 INGRESS_PROXY = "172.30.32.2"
@@ -28,6 +28,10 @@ class Bad(Exception):
 
 
 # ---- input checks ----
+
+def _bad(message):
+    raise Bad(message)
+
 
 def body():
     data = request.get_json()  # also insists on application/json, which blocks cross-site form posts
@@ -81,6 +85,10 @@ def harden(app):
     def bad(err):
         return jsonify(error=str(err)), 400
 
+    @app.errorhandler(accounts.Refused)
+    def refused(err):
+        return jsonify(error=str(err)), 400
+
     @app.errorhandler(HTTPException)
     def http_error(err):
         return jsonify(error=err.description), err.code
@@ -131,21 +139,120 @@ def ui_app():
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     harden(app)
 
+    def ha_login():
+        """(id, name) if Home Assistant has already signed this person in, else None."""
+        if DEV:
+            return request.headers.get("X-Remote-User-Id", "dev"), "Dev"
+        if not accounts.HA_APP or request.remote_addr != INGRESS_PROXY:
+            return None  # anybody can send these headers; only the ingress proxy is believed
+        ha_id = request.headers.get("X-Remote-User-Id")
+        if not ha_id:
+            abort(403, "Home Assistant did not say who you are.")
+        return ha_id, (request.headers.get("X-Remote-User-Display-Name")
+                       or request.headers.get("X-Remote-User-Name") or "")
+
     @app.before_request
     def who():
-        if DEV:
-            ha_id, name = request.headers.get("X-Remote-User-Id", "dev"), "Dev"
-        else:
-            # Ingress has already signed the user in. Nobody else may talk to this port.
-            if request.remote_addr != INGRESS_PROXY:
-                abort(403)
-            ha_id = request.headers.get("X-Remote-User-Id")
-            name = request.headers.get("X-Remote-User-Display-Name") or request.headers.get("X-Remote-User-Name") or ""
-            if not ha_id:
-                abort(403, "Home Assistant did not say who you are.")
-        if request.path.startswith("/api/"):
-            g.user = db.ensure_user(ha_id, name)
-            g.uid = g.user["id"]
+        if not request.path.startswith("/api/"):
+            return None
+        # Other sites cannot send this header without permission, so they cannot act with somebody's cookie.
+        if request.method not in ("GET", "HEAD") and request.headers.get("X-Requested-With") != "HealthDash":
+            abort(403, "This request did not come from HealthDash.")
+        g.ha = ha_login()
+        g.cookie = request.cookies.get(accounts.COOKIE)
+        g.user = accounts.by_session(g.cookie, g.ha and g.ha[0])
+        g.by_password = bool(g.user)
+        if not g.user and g.ha:
+            g.user = db.ensure_user(*g.ha)
+        if request.path in ("/api/login", "/api/setup"):
+            return None
+        if not g.user:
+            with db.ro() as con:
+                first = not accounts.HA_APP and not accounts.anyone(con)
+            return jsonify(error="Please sign in.", setup=first), 401
+        g.uid = g.user["id"]
+        # A page left open while somebody else signed in must not write into their data.
+        page = request.headers.get("X-Person")
+        if page and page != str(g.uid):
+            return jsonify(error="Somebody else has signed in on this browser."), 409
+        return None
+
+    def signed_in(con, uid):
+        res = jsonify(id=uid)
+        path = request.headers.get("X-Ingress-Path", "/") if g.ha else "/"
+        res.set_cookie(accounts.COOKIE, accounts.start_session(con, uid, g.ha and g.ha[0]),
+                       max_age=accounts.SESSION_DAYS * 86400, path=path, httponly=True, samesite="Lax",
+                       secure=request.headers.get("X-Forwarded-Proto", request.scheme) == "https")
+        return res
+
+    def secret(data, key="password"):
+        value = data.get(key)
+        return value if isinstance(value, str) else ""
+
+    @app.post("/api/setup")
+    def setup():
+        data = body()
+        with db.tx() as con:
+            if accounts.HA_APP or accounts.anyone(con):
+                abort(403, "HealthDash is already set up. Please sign in.")
+            return signed_in(con, accounts.create(con, text(data, "name", "Name", 60), secret(data)))
+
+    @app.post("/api/login")
+    def login():
+        data = body()
+        user = accounts.verify(text(data, "name", "Name", 60, required=True), secret(data), request.remote_addr)
+        accounts.end_session(g.cookie)
+        with db.tx() as con:
+            return signed_in(con, user["id"])
+
+    @app.post("/api/logout")
+    def logout():
+        accounts.end_session(g.cookie)
+        res = jsonify(ok=True)
+        res.delete_cookie(accounts.COOKIE, path=request.headers.get("X-Ingress-Path", "/") if g.ha else "/")
+        return res
+
+    @app.put("/api/password")
+    def own_password():
+        data = body()
+        # Signed in through Home Assistant counts as proof; that is also the way back after forgetting it.
+        if g.by_password:
+            accounts.verify(g.user["login"], secret(data, "old"), request.remote_addr)
+        with db.tx() as con:
+            accounts.set_password(con, g.uid, text(data, "name", "Name", 60), secret(data), keep=g.cookie)
+        return jsonify(ok=True)
+
+    # -- people, for the account that manages them --
+
+    def managed(con, pid):
+        if not g.user["is_admin"]:
+            abort(403, "Only the person who set up HealthDash can do this.")
+        if pid == g.uid:
+            raise Bad("This is your own account.")
+        return con.execute("SELECT * FROM users WHERE id=?", (pid,)).fetchone() or abort(404)
+
+    @app.post("/api/people")
+    def add_person():
+        data = body()
+        if not g.user["is_admin"]:
+            abort(403, "Only the person who set up HealthDash can do this.")
+        with db.tx() as con:
+            return jsonify(id=accounts.create(con, text(data, "name", "Name", 60), secret(data)))
+
+    @app.put("/api/people/<int:pid>")
+    def reset_person(pid):
+        data = body()
+        with db.tx() as con:
+            managed(con, pid)
+            accounts.set_password(con, pid, text(data, "name", "Name", 60), secret(data))
+        return jsonify(ok=True)
+
+    @app.delete("/api/people/<int:pid>")
+    def remove_person(pid):
+        with db.tx() as con:
+            managed(con, pid)
+            con.execute("DELETE FROM users WHERE id=?", (pid,))
+        return jsonify(ok=True)
 
     @app.get("/")
     def index():
@@ -157,15 +264,21 @@ def ui_app():
 
     def lan_url(con):
         url = db.get_setting(con, g.uid, "lan_url")
-        return url or f"http://{hass_host()}:{HOOK_PORT}"
+        if url:
+            return url
+        host = hass_host() if accounts.HA_APP else urlsplit(f"//{request.host}").hostname
+        return f"http://{f'[{host}]' if ':' in host else host}:{HOOK_PORT}"
 
     @app.get("/api/me")
     def me():
         with db.ro() as con:
             get = lambda k, d=None: db.get_setting(con, g.uid, k, d)
             url = f"{lan_url(con)}/hook/{g.user['token']}"
+            people = [{"id": u["id"], "name": u["name"], "login": u["login"], "ha": not u["ha_id"].startswith("local:")}
+                      for u in con.execute("SELECT * FROM users WHERE id!=? ORDER BY name COLLATE NOCASE", (g.uid,))]
             return jsonify(
-                name=g.user["name"], today=clock.today(), version=VERSION,
+                id=g.uid, name=g.user["name"], login=g.user["login"], by_password=g.by_password,
+                in_ha=bool(g.ha), people=people if g.user["is_admin"] else None, today=clock.today(), version=VERSION,
                 goals=get("goals"), modules=get("modules"),
                 types=activities.TYPES, auto=stats.AUTO, meals=MEALS,
                 hevy={"connected": bool(get("hevy_key")), "status": get("hevy_status")},
@@ -179,13 +292,15 @@ def ui_app():
         data = body()
         with db.tx() as con:
             if "goals" in data:
-                src = data["goals"]
+                src = {**db.get_setting(con, g.uid, "goals"), **data["goals"]}
                 goals = {"steps": num(src, "steps", "Steps goal", 0, 200000),
                          "active_min": num(src, "active_min", "Workout minutes goal", 0, 1440),
                          "sleep_h": num(src, "sleep_h", "Sleep goal", 0, 24),
                          "water_ml": num(src, "water_ml", "Water goal", 0, 20000),
                          "kcal": num(src, "kcal", "Calorie goal", 0, 20000),
                          "protein": num(src, "protein", "Protein goal", 0, 1000),
+                         "carbs": num(src, "carbs", "Carbs goal", 0, 2000, required=False),
+                         "fat": num(src, "fat", "Fat goal", 0, 1000, required=False),
                          "weight": num(src, "weight", "Target weight", 20, 500, required=False)}
                 db.set_setting(con, g.uid, "goals", goals)
             if "modules" in data:
@@ -264,6 +379,39 @@ def ui_app():
             abort(404)
         with db.ro() as con:
             return jsonify(trends.detail(con, g.uid, metric, trend_days()))
+
+    # -- nutrition --
+
+    @app.get("/api/nutrition")
+    def nutrition_view():
+        with db.ro() as con:
+            return jsonify(nutrition.view(con, g.uid))
+
+    @app.put("/api/nutrition")
+    def save_energy():
+        data = body()
+        pick = lambda key, options, label: data.get(key) if data.get(key) in options else _bad(f"Pick {label}.")
+        aim = pick("aim", nutrition.AIMS, "what you want to do")
+        birth = a_day(data.get("birth") or _bad("Date of birth is missing."))
+        if not 0 <= nutrition.age(birth) <= 110:
+            raise Bad("That date of birth is not valid.")
+        details = {"sex": pick("sex", nutrition.FLOOR, "the sex to use in the formula"), "birth": birth,
+                   "height": num(data, "height", "Height", 100, 250),
+                   "activity": pick("activity", nutrition.ACTIVITY, "how active you are"),
+                   "formula": pick("formula", ("mifflin", "katch"), "a formula"), "aim": aim,
+                   "rate": num(data, "rate", "Pace", .05, 1) if nutrition.AIMS[aim] else 0}
+        typed = {"weight": num(data, "weight", "Weight", 20, 500),
+                 "body_fat": num(data, "body_fat", "Body fat", 3, 70, required=False)}
+        with db.tx() as con:
+            for kind, value in typed.items():
+                known = nutrition.latest(con, g.uid, kind)
+                if value and not (known and abs(known["value"] - value) < .06):  # the form shows one decimal
+                    ingest.put_sample(con, g.uid, kind, uuid.uuid4().hex, "manual", time.time(), clock.today(), value)
+            db.set_setting(con, g.uid, "energy", details)
+            result = nutrition.current(con, g.uid)
+            if result.get("problem"):
+                raise Bad(result["problem"])  # nothing is saved
+            return jsonify(nutrition.view(con, g.uid))
 
     @app.get("/api/training")
     def training():
@@ -577,8 +725,13 @@ def hass_host():
 
 
 def options():
-    try:
-        with open("/data/options.json", encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return {}
+    """From the Home Assistant app configuration, or the environment."""
+    minutes = os.environ.get("HEVY_SYNC_MINUTES", "")
+    out = {"hevy_sync_minutes": max(10, int(minutes)) if minutes.isdigit() else 30}
+    if accounts.HA_APP:
+        try:
+            with open("/data/options.json", encoding="utf-8") as f:
+                out.update(json.load(f))
+        except FileNotFoundError:
+            pass
+    return out

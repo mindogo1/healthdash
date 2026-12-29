@@ -4,3 +4,4 @@ configuration:
     description: Minutes between checks for new Hevy workouts. Everything else is set inside the dashboard.
 network:
   8098/tcp: Receives Samsung Health data from your phone
+  8099/tcp: Optional. Opens the dashboard outside Home Assistant, with a HealthDash password

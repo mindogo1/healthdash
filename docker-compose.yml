@@ -1,0 +1,25 @@
+# HealthDash on its own: docker compose up -d --build, then open http://<this machine>:8099
+services:
+  healthdash:
+    build: https://github.com/mindogo1/healthdash.git#main:healthdash
+    image: healthdash
+    container_name: healthdash
+    init: true # stop at once instead of after 10 seconds
+    restart: unless-stopped
+    ports:
+      - "8099:8099" # the dashboard
+      - "8098:8098" # receives Samsung Health data from the phone; nothing can be read through it
+    volumes:
+      - healthdash-data:/data
+    environment:
+      TZ: Europe/Vilnius
+      # HEVY_SYNC_MINUTES: 30
+      # Optional, to read sensors from Home Assistant. Create the token in your Home Assistant profile, Security.
+      # HASS_URL: http://homeassistant.local:8123
+      # HASS_TOKEN: paste-the-token-here
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8098/ping"]
+      interval: 60s
+
+volumes:
+  healthdash-data:

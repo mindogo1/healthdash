@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0
+
+- HealthDash now also runs on its own with Docker, without Home Assistant
+- Accounts with a password: add people in Settings, and switch person with the round button at the top
+- In Home Assistant everything keeps working as before. You can set a password to sign in from elsewhere too
+- New Nutrition page with a BMR calculator, a daily calorie target and a macro builder that sets your goals
+- Goals for carbs and fat
+
 ## 1.1.0
 
 - Trends is now a wall of cards in two sections, Health and Exercise, each compared with the period before

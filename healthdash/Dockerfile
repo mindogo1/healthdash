@@ -7,7 +7,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --disable-pip-version-check -r requirements.txt
 COPY app ./app
 
-ARG BUILD_VERSION=dev
+# Home Assistant passes the version from config.yaml; elsewhere this one counts. Keep them the same.
+ARG BUILD_VERSION=2.0.0
 ENV BUILD_VERSION=${BUILD_VERSION} PYTHONUNBUFFERED=1
 
 CMD ["python", "-m", "app.main"]

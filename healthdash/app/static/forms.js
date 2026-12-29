@@ -12,7 +12,7 @@ export function open(title, content, wide) {
 export const close = () => dialog.close();
 
 export function field(f) {
-  const props = { name: f.key, required: f.required, placeholder: f.placeholder, step: f.step, min: f.min, max: f.max, list: f.list, autocomplete: 'off',
+  const props = { name: f.key, required: f.required, placeholder: f.placeholder, step: f.step, min: f.min, max: f.max, list: f.list, autocomplete: f.autocomplete || 'off',
     inputmode: f.type === 'number' ? 'decimal' : undefined, onchange: f.onchange, oninput: f.oninput };
   let input;
   if (f.type === 'select') {
@@ -116,6 +116,23 @@ export function sleepForm(day, done) {
       { key: 'end', label: 'Woke up', type: 'datetime-local', value: `${day}T07:00`, half: true },
     ],
     save: v => send('sleep', 'POST', { start: iso(v.start), end: iso(v.end) }, 'Sleep saved', done),
+  }));
+}
+
+export function signInForm(done, setup) {
+  return form({
+    button: setup ? 'Create account' : 'Sign in',
+    parts: [{ key: 'name', label: 'Name', autocomplete: 'username' },
+      { key: 'password', label: setup ? 'Password, at least 8 characters' : 'Password', type: 'password', autocomplete: setup ? 'new-password' : 'current-password' }],
+    save: async v => { const { id } = await api(setup ? 'setup' : 'login', 'POST', v); close(); await done(id); },
+  });
+}
+
+export function personForm(done, who) {
+  open(who ? `New password for ${who.name}` : 'Add a person', form({
+    parts: [{ key: 'name', label: 'Name to sign in with', value: who ? who.login || who.name : '' },
+      { key: 'password', label: 'Password, at least 8 characters', type: 'password', autocomplete: 'new-password' }],
+    save: v => send(who ? `people/${who.id}` : 'people', who ? 'PUT' : 'POST', v, who ? 'Password set' : `${v.name} can sign in now`, done),
   }));
 }
 

@@ -126,11 +126,27 @@ MIGRATIONS = [
         PRIMARY KEY (habit_id, day)
     );
     """,
+    # Accounts of our own. ha_id stays NOT NULL ("local:..." without Home Assistant): rebuilding the users table
+    # would cascade into everybody's data.
+    """
+    ALTER TABLE users ADD COLUMN login TEXT;
+    ALTER TABLE users ADD COLUMN password TEXT;
+    ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+    CREATE UNIQUE INDEX users_login ON users (login COLLATE NOCASE);
+    UPDATE users SET is_admin=1 WHERE id=(SELECT MIN(id) FROM users);
+    CREATE TABLE sessions (
+        hash TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        ha_id TEXT,
+        seen REAL NOT NULL
+    );
+    CREATE INDEX sessions_user ON sessions (user_id);
+    """,
 ]
 
 DEFAULTS = {
     "goals": {"steps": 8000, "active_min": 30, "sleep_h": 8, "water_ml": 2500,
-              "kcal": 2200, "protein": 120, "weight": None},
+              "kcal": 2200, "protein": 120, "carbs": None, "fat": None, "weight": None},
     "modules": {"water": True, "food": True, "sleep": True, "body": True},
     "ha_map": {},
     "weight_tolerance": 5,
@@ -196,12 +212,14 @@ def set_setting(con, uid, key, value):
 
 
 def ensure_user(ha_id, name):
+    """The account behind a Home Assistant login, created on the first visit."""
     with ro() as con:
         row = con.execute("SELECT * FROM users WHERE ha_id=?", (ha_id,)).fetchone()
         if row and (row["name"] == name or not name):
             return dict(row)
     with tx() as con:
-        con.execute("INSERT INTO users (ha_id,name,token,created) VALUES (?,?,?,?) "
+        con.execute("INSERT INTO users (ha_id,name,token,created,is_admin) "
+                    "SELECT ?,?,?,?,NOT EXISTS (SELECT 1 FROM users) WHERE true "
                     "ON CONFLICT(ha_id) DO UPDATE SET name=excluded.name",
                     (ha_id, name or "Me", secrets.token_urlsafe(24), time.time()))
         return dict(con.execute("SELECT * FROM users WHERE ha_id=?", (ha_id,)).fetchone())

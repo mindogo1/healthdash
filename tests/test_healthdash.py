@@ -12,7 +12,7 @@ import pytest
 
 os.environ["HEALTHDASH_DEV"] = "1"
 sys.path.insert(0, str(Path(__file__).parents[1] / "healthdash"))
-from app import clock, db, hass, hevy, ingest, stats, trends, web  # noqa: E402
+from app import accounts, clock, db, hass, hevy, ingest, nutrition, stats, trends, web  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -30,7 +30,14 @@ def user():
 
 @pytest.fixture
 def api():
-    return web.ui_app().test_client()
+    return browser()
+
+
+def browser(**environ):
+    """A client that sends what the page sends."""
+    client = web.ui_app().test_client()
+    client.environ_base.update(HTTP_X_REQUESTED_WITH="HealthDash", **environ)
+    return client
 
 
 def day(uid, d):
@@ -341,17 +348,137 @@ def test_people_are_separate(api):
     assert api.get("/api/habits", headers=other).get_json()["habits"] == []
 
 
-def test_dashboard_only_answers_ingress(monkeypatch):
+@pytest.fixture
+def standalone(monkeypatch):
     monkeypatch.setattr(web, "DEV", False)
-    c = web.ui_app().test_client()
-    h = {"X-Remote-User-Id": "a"}
-    assert c.get("/api/me", headers=h).status_code == 403
-    assert c.get("/api/me", headers=h, environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 200
-    assert c.get("/api/me", environ_base={"REMOTE_ADDR": "172.30.32.2"}).status_code == 403
+    monkeypatch.setattr(accounts, "_failed", {})
+
+
+ANN = {"name": "Ann", "password": "correct horse"}
+
+
+def test_home_assistant_headers_count_only_from_ingress(standalone, monkeypatch):
+    h, proxy = {"X-Remote-User-Id": "a"}, {"REMOTE_ADDR": "172.30.32.2"}
+    c = browser()
+    assert c.get("/api/me", headers=h, environ_base=proxy).status_code == 401  # not running inside Home Assistant
+    monkeypatch.setattr(accounts, "HA_APP", True)
+    assert c.get("/api/me", headers=h).get_json() == {"error": "Please sign in.", "setup": False}
+    assert c.post("/api/setup", json=ANN).status_code == 403
+    assert c.get("/api/me", environ_base=proxy).status_code == 403
+    assert c.get("/api/me", headers=h, environ_base=proxy).get_json()["in_ha"] is True
+
+
+def test_setup_sign_in_and_out(standalone):
+    c = browser()
+    assert c.get("/").status_code == 200 and c.get("/api/day").status_code == 401
+    assert c.get("/api/me").get_json()["setup"] is True
+    assert "8 characters" in c.post("/api/setup", json={"name": "Ann", "password": "short"}).get_json()["error"]
+    res = c.post("/api/setup", json=ANN)
+    assert "HttpOnly" in res.headers["Set-Cookie"] and "SameSite=Lax" in res.headers["Set-Cookie"]
+    me = c.get("/api/me").get_json()
+    assert (me["name"], me["people"], me["phone"]["base"]) == ("Ann", [], "http://localhost:8098")
+    other = browser()
+    assert other.post("/api/setup", json={"name": "Eve", "password": "long enough"}).status_code == 403
+    assert other.get("/api/me").get_json()["setup"] is False
+    assert other.post("/api/login", json={**ANN, "password": "wrong"}).status_code == 400
+    assert other.post("/api/login", json={**ANN, "name": "ann"}).status_code == 200  # case does not matter
+    cookie = other.get_cookie("healthdash").value
+    other.post("/api/logout")
+    assert other.get("/api/me").status_code == 401
+    other.set_cookie("healthdash", cookie)
+    assert other.get("/api/me").status_code == 401  # signed out on the server, not just in the browser
+    assert c.get("/api/me").status_code == 200
+
+
+def test_guessing_passwords_is_slowed_down(standalone):
+    c = browser()
+    c.post("/api/setup", json=ANN)
+    for _ in range(accounts.TRIES):
+        assert "Wrong" in c.post("/api/login", json={**ANN, "password": "guess"}).get_json()["error"]
+    assert "Too many" in c.post("/api/login", json=ANN).get_json()["error"]
+    accounts._failed.clear()
+    assert c.post("/api/login", json=ANN).status_code == 200
+
+
+def test_managing_people(standalone):
+    ann, bob = browser(), browser()
+    ann.post("/api/setup", json=ANN)
+    pid = ann.post("/api/people", json={"name": "Bob", "password": "bobs password"}).get_json()["id"]
+    assert ann.post("/api/people", json={"name": "BOB", "password": "bobs password"}).status_code == 400
+    assert bob.post("/api/login", json={"name": "Bob", "password": "bobs password"}).status_code == 200
+    me = bob.get("/api/me").get_json()
+    assert me["people"] is None
+    bob.post("/api/water", json={"ml": 300})
+    assert ann.get("/api/day").get_json()["water"] == []
+    for call in (bob.post("/api/people", json={"name": "C", "password": "long enough"}), bob.delete("/api/people/1"),
+                 bob.put("/api/people/1", json={"name": "Ann", "password": "taken over"})):
+        assert call.status_code == 403
+    assert ann.delete("/api/people/1").status_code == 400  # someone has to stay in charge
+    ann.put(f"/api/people/{pid}", json={"name": "Bob", "password": "a new password"})
+    assert bob.get("/api/me").status_code == 401  # a reset signs out everywhere
+    bob.post("/api/login", json={"name": "Bob", "password": "a new password"})
+    assert bob.put("/api/password", json={"name": "Bob", "old": "nope", "password": "third password"}).status_code == 400
+    assert bob.put("/api/password", json={"name": "Rob", "old": "a new password", "password": "third password"}).status_code == 200
+    assert bob.get("/api/me").get_json()["login"] == "Rob"
+    assert ann.delete(f"/api/people/{pid}").status_code == 200
+    assert bob.get("/api/me").status_code == 401
+    with db.ro() as con:
+        assert con.execute("SELECT COUNT(*) FROM water").fetchone()[0] == 0
+
+
+def test_password_and_switching_inside_home_assistant(standalone, monkeypatch):
+    monkeypatch.setattr(accounts, "HA_APP", True)
+    inside = dict(REMOTE_ADDR="172.30.32.2", HTTP_X_INGRESS_PATH="/api/hassio_ingress/tok")
+    ha = browser(HTTP_X_REMOTE_USER_ID="a", HTTP_X_REMOTE_USER_NAME="ann", **inside)
+    raw = web.ui_app().test_client(use_cookies=False)
+    raw.environ_base.update(HTTP_X_REMOTE_USER_ID="a", **inside)
+    first = ha.get("/api/me").get_json()
+    ha.put("/api/password", json=ANN)  # Home Assistant vouches, so no old password
+    pid = ha.post("/api/people", json={"name": "Kid", "password": "kids password"}).get_json()["id"]
+    direct = browser()
+    direct.post("/api/login", json=ANN)
+    assert direct.get("/api/me").get_json()["id"] == first["id"]  # one account, two ways in
+    res = ha.post("/api/login", json={"name": "Kid", "password": "kids password"})
+    assert "Path=/api/hassio_ingress/tok" in res.headers["Set-Cookie"]
+    value = res.headers["Set-Cookie"].split("=", 1)[1].split(";")[0]
+    as_kid = {"Cookie": f"healthdash={value}"}
+    assert raw.get("/api/me", headers=as_kid).get_json()["id"] == pid
+    # the next Home Assistant user on the same browser is themself, and the cookie is worthless outside
+    assert raw.get("/api/me", headers={**as_kid, "X-Remote-User-Id": "b"}).get_json()["id"] not in (pid, first["id"])
+    raw.environ_base.pop("HTTP_X_REMOTE_USER_ID")
+    assert raw.get("/api/me", headers=as_kid, environ_base={"REMOTE_ADDR": "192.168.0.5"}).status_code == 401
+
+
+def test_open_page_of_somebody_else_cannot_write(api):
+    assert api.post("/api/water", json={"ml": 5}, headers={"X-Person": "999"}).status_code == 409
+
+
+def test_sessions_expire(standalone):
+    c = browser()
+    c.post("/api/setup", json=ANN)
+    with db.tx() as con:
+        con.execute("UPDATE sessions SET seen=seen-91*86400")
+    assert c.get("/api/me").status_code == 401
+
+
+def test_upgrade_keeps_data_and_makes_the_first_person_admin(tmp_path, monkeypatch):
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "old.db"))
+    with db.ro() as con:
+        con.executescript(db.MIGRATIONS[0] + ";PRAGMA user_version=1;")
+        con.executescript("INSERT INTO users VALUES (3,'abc','Ann','t1',0),(4,'def','Bob','t2',0);"
+                          "INSERT INTO water (user_id,ext_id,source,day,ts,ml) VALUES (3,'x','manual','2026-03-20',0,250);")
+    db.migrate()
+    with db.ro() as con:
+        assert [tuple(r) for r in con.execute("SELECT id,is_admin FROM users")] == [(3, 1), (4, 0)]
+        assert con.execute("SELECT ml FROM water").fetchone()[0] == 250
+        assert db.get_setting(con, 3, "goals")["carbs"] is None
+    assert db.ensure_user("abc", "Ann")["id"] == 3
+    assert db.ensure_user("new", "Cid")["is_admin"] == 0
 
 
 def test_form_post_from_another_site_is_refused(api):
     assert api.post("/api/water", data="ml=5", content_type="text/plain").status_code == 415
+    assert web.ui_app().test_client().post("/api/hevy/sync").status_code == 403
 
 
 def test_phone_endpoint(user, api):
@@ -498,3 +625,91 @@ def test_latest_workout_is_the_last_one_not_a_rest_day(user, api):
     api.post("/api/activities", json={"type": "run", "minutes": 30, "distance_km": 5, "at": "2026-03-17T08:00:00+02:00"})
     c = card(api, "run_km", 30)
     assert (c["latest"], c["latest_day"]) == (5, "2026-03-17")
+
+
+# ---- nutrition ----
+
+ME = {"sex": "male", "birth": "1990-03-21", "height": 180, "weight": 80, "activity": "1.55", "formula": "mifflin",
+      "aim": "keep"}
+
+
+def plan(api, **changes):
+    res = api.put("/api/nutrition", json={**ME, **changes})
+    return res.get_json()["energy"] if res.status_code == 200 else res.get_json()["error"]
+
+
+def test_bmr_and_maintenance(user, api):
+    e = plan(api)
+    assert e["age"] == 35  # the birthday is tomorrow
+    assert e["bmr"] == 10 * 80 + 6.25 * 180 - 5 * 35 + 5 == 1755
+    assert e["maintenance"] == pytest.approx(1755 * 1.55) and e["kcal"] == 2720
+    assert plan(api, sex="female")["bmr"] == 1755 - 166
+    assert plan(api, formula="katch", body_fat=20)["bmr"] == pytest.approx(370 + 21.6 * 64)
+
+
+def test_plan_follows_aim_and_target(user, api):
+    api.put("/api/settings", json={"goals": {"weight": 75}})
+    e = plan(api, aim="lose", rate=.5)
+    assert e["kcal"] == 2170 and e["weeks"] == 10 and not e["limited"]
+    e = plan(api, aim="gain", rate=.25)
+    assert e["kcal"] == 3000 and "weeks" not in e  # the target is the other way
+
+
+def test_plan_has_safe_limits(user, api):
+    e = plan(api, sex="female", height=160, weight=60, activity="1.2", aim="lose", rate=.5)
+    assert e["kcal"] == 1200 and e["limited"] and 0 < e["rate"] < .5
+    assert "slower" in plan(api, weight=80, aim="lose", rate=1)
+    assert "healthy range" in plan(api, weight=55, aim="lose", rate=.25)
+    assert "under 18" in plan(api, birth="2010-01-01")
+    assert "body fat" in plan(api, formula="katch")
+    with db.ro() as con:  # refused plans leave no trace
+        assert nutrition.latest(con, user["id"], "weight")["value"] == 60
+
+
+@pytest.mark.parametrize("change", [{"sex": ""}, {"birth": ""}, {"birth": "1990-13-01"}, {"height": 1.8},
+                                    {"activity": "9"}, {"aim": "lose"}, {"weight": ""}, {"formula": None}])
+def test_plan_bad_input(user, api, change):
+    assert api.put("/api/nutrition", json={**ME, **change}).status_code == 400
+
+
+def test_weight_is_only_stored_when_it_changed(user, api):
+    fill(user["id"], "weight", [80.04])
+    plan(api)
+    with db.ro() as con:
+        assert con.execute("SELECT COUNT(*) FROM samples").fetchone()[0] == 1
+    plan(api, weight=79)
+    assert day(user["id"], "2026-03-20")["weight"] in (79, 80.04)
+    with db.ro() as con:
+        assert con.execute("SELECT COUNT(*) FROM samples").fetchone()[0] == 2
+
+
+def test_macro_goals_keep_the_other_goals(user, api):
+    api.put("/api/settings", json={"goals": {"steps": 9000, "weight": 75}})
+    api.put("/api/settings", json={"goals": {"kcal": 2100, "protein": 150, "carbs": 220, "fat": 68}})
+    goals = api.get("/api/me").get_json()["goals"]
+    assert (goals["steps"], goals["weight"], goals["protein"], goals["carbs"], goals["fat"]) == (9000, 75, 150, 220, 68)
+    api.put("/api/settings", json={"goals": {"weight": ""}})
+    assert api.get("/api/me").get_json()["goals"]["weight"] is None
+
+
+def test_eaten_today_and_average_of_logged_days(user, api):
+    for d, kcal in (("2026-03-17", 1800), ("2026-03-19", 2200), ("2026-03-20", 500)):
+        api.post("/api/food", json={"name": "x", "meal": "lunch", "kcal": kcal, "protein": 50, "at": d + "T10:00:00Z"})
+    v = api.get("/api/nutrition").get_json()
+    assert v["today"]["kcal"] == 500 and v["average"]["kcal"] == 2000 and v["average_days"] == 2
+    assert v["energy"] is None
+
+
+def test_calories_are_a_minimum_when_gaining(user, api):
+    for d in ("2026-03-18", "2026-03-19"):
+        api.post("/api/food", json={"name": "x", "meal": "lunch", "kcal": 3000, "at": d + "T10:00:00Z"})
+    assert card(api, "kcal")["goal_days"] == 0
+    plan(api, aim="gain", rate=.25)
+    assert card(api, "kcal")["goal_days"] == 2 and card(api, "kcal")["at_most"] is False
+
+
+def test_versions_match():
+    root = Path(__file__).parents[1]
+    version = next(x for x in (root / "healthdash/config.yaml").read_text().splitlines() if x.startswith("version")).split('"')[1]
+    assert f"ARG BUILD_VERSION={version}\n" in (root / "healthdash/Dockerfile").read_text()
+    assert f"## {version}\n" in (root / "healthdash/CHANGELOG.md").read_text()

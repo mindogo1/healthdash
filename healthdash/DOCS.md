@@ -1,7 +1,29 @@
 # HealthDash
 
-Open it from the sidebar. Each Home Assistant user gets a private profile with their own data, goals and
+Open it from the sidebar. Each Home Assistant user gets a private account with their own data, goals and
 connections.
+
+## People
+
+The first person to open HealthDash manages the others under Settings → People. Add people there who have no Home
+Assistant user; they get a name and a password. The round button at the top of every page switches person, for
+example on a shared tablet.
+
+Nobody can open someone else's data in HealthDash, but the person who manages accounts can set a new password for
+anyone, and so could sign in as them.
+
+To open HealthDash outside Home Assistant, set a password under Settings → Your account, enter a port for 8099 in the
+app's network settings, and go to that port in a browser. The connection is plain HTTP: use it at home only.
+
+## Nutrition
+
+The BMR calculator uses the Mifflin-St Jeor formula, or Katch-McArdle if you know your body fat. BMR times an activity
+factor gives your maintenance calories. The daily target adds or removes 1100 kcal for each kilogram a week, never
+goes below 1200 kcal (women) or 1500 kcal (men) unless your maintenance is lower, and does not plan more than 1% of
+your weight a week. It is an estimate for healthy adults, not medical advice.
+
+The macro builder starts from that target. Protein is set per kilogram of body weight, fat as a share of the
+calories, and carbs take the rest. **Use as my daily goals** saves the result.
 
 ## Samsung Health
 

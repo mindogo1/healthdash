@@ -9,8 +9,12 @@ import urllib.request
 from . import clock, db, ingest
 
 log = logging.getLogger("healthdash.hass")
-BASE = os.environ.get("HASS_API", "http://supervisor/core/api")
-TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+# As an app inside Home Assistant the Supervisor gives access. Elsewhere: HASS_URL and a long-lived HASS_TOKEN.
+TOKEN = os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HASS_TOKEN", "")
+if os.environ.get("SUPERVISOR_TOKEN"):
+    BASE = "http://supervisor/core/api"
+else:
+    BASE = os.environ.get("HASS_URL", "").rstrip("/") + "/api"
 
 # metric: (label, is a running total for today)
 METRICS = {
@@ -29,7 +33,7 @@ def _api(path):
 
 
 def available():
-    return bool(TOKEN)
+    return bool(TOKEN) and BASE.startswith("http")
 
 
 def core_config():

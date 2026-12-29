@@ -40,7 +40,7 @@ def main():
     db.migrate()
     opts = web.options()
     log.info("HealthDash %s, database %s, time zone %s", web.VERSION, db.DB_PATH, clock.TZ)
-    threading.Thread(target=background, args=(opts.get("hevy_sync_minutes", 30),), daemon=True).start()
+    threading.Thread(target=background, args=(opts["hevy_sync_minutes"],), daemon=True).start()
     threading.Thread(target=serve, args=(web.hook_app(),), daemon=True,
                      kwargs=dict(host="0.0.0.0", port=web.HOOK_PORT, threads=4, ident=None,
                                  max_request_body_size=48 * 1024 * 1024)).start()

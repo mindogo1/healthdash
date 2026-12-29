@@ -1,6 +1,7 @@
-import { h, s, $, api, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
+import { h, s, $, api, setPerson, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
 import { chart, byWeek, ring, heatmap, hideTip, spark } from './charts.js';
 import * as F from './forms.js';
+import { nutrition } from './nutrition.js';
 
 const main = $('main');
 let ctx, loads = 0;
@@ -11,6 +12,7 @@ const PAGES = {
   today: ['Today', 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', today],
   habits: ['Habits', 'M4 6l2 2 3-3M4 13l2 2 3-3M4 20l2 2 3-3M13 6h7M13 13h7M13 20h7', habits],
   training: ['Training', 'M6.5 7v10M17.5 7v10M3 9.5v5M21 9.5v5M6.5 12h11', training],
+  nutrition: ['Nutrition', 'M12 7c-2-2.5-7-2-7 4 0 5 3.5 9 5.5 9 .8 0 1-.5 1.5-.5s.7.5 1.5.5c2 0 5.5-4 5.5-9 0-6-5-6.5-7-4zM12 7c0-2 1-3.5 3-4', () => nutrition({ ctx, head, card, render, reload })],
   trends: ['Trends', 'M3 17l6-6 4 4 8-9M15 6h6v6', trends],
   settings: ['Settings', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', settings],
 };
@@ -28,7 +30,8 @@ async function render() {
   hideTip();
   main.classList.add('busy');
   try {
-    ctx ||= await api('me');
+    if (!ctx) { setPerson(null); ctx = await api('me'); setPerson(ctx.id); }
+    document.body.classList.remove('out');
     const nodes = await PAGES[name][2](params);
     if (mine !== loads) return; // a newer page was opened meanwhile
     const same = main.dataset.page === name, y = scrollY;
@@ -36,12 +39,39 @@ async function render() {
     main.dataset.page = name;
     scrollTo(0, same ? y : 0);
   } catch (e) {
-    if (mine === loads) main.replaceChildren(h('div', { class: 'card stack' }, h('p', {}, e.message), h('div', {}, h('button', { class: 'btn', onclick: render }, 'Try again'))));
+    if (mine !== loads) return;
+    if (e.status === 401) return signIn(e.setup);
+    if (e.status === 409) { toast(e.message); return reload(); }
+    main.replaceChildren(h('div', { class: 'card stack' }, h('p', {}, e.message), h('div', {}, h('button', { class: 'btn', onclick: render }, 'Try again'))));
   } finally { if (mine === loads) main.classList.remove('busy'); }
 }
+const reload = () => { ctx = null; return render(); };
+
+function signIn(setup) {
+  ctx = null; F.close();
+  document.body.classList.add('out');
+  delete main.dataset.page;
+  main.replaceChildren(h('section', { class: 'card welcome' }, h('h1', {}, setup ? 'Welcome to HealthDash' : 'HealthDash'),
+    h('p', { class: 'muted' }, setup ? 'Create your account. It is stored only here, and it can add accounts for other people.' : 'Sign in to see your data.'), F.signInForm(reload, setup)));
+  main.querySelector('input').focus();
+}
+
+// Somebody else on the same screen: tablets in a kitchen, one computer for the family.
+function personMenu() {
+  const leave = async () => { try { await api('logout', 'POST'); } catch (e) { toast(e.message); } F.close(); $('toast').classList.remove('on'); reload(); };
+  const other = () => F.open('Sign in as someone else', F.signInForm(async id => {
+    $('toast').classList.remove('on'); location.hash = '/today'; await reload();
+    if (ctx && ctx.id !== id) toast('This browser did not keep the sign-in. Allow cookies and try again.');
+  }));
+  F.open(ctx.name, h('div', {}, h('p', { class: 'muted' }, ctx.by_password ? 'Signed in with a password.' : 'Signed in through Home Assistant.'),
+    h('div', { class: 'choices two' }, h('button', { onclick: other }, 'Switch person'), ctx.by_password ? h('button', { onclick: leave }, ctx.in_ha ? 'Back to my own account' : 'Sign out') : null,
+      h('button', { onclick: () => { F.close(); go('settings'); } }, 'Settings'))));
+}
+
 async function act(path, method, data) { try { await api(path, method, data); } catch (e) { toast(e.message); } render(); }
 
-const head = (title, ...right) => h('div', { class: 'head' }, h('h1', {}, title), right);
+const head = (title, ...right) => h('div', { class: 'head' }, h('h1', {}, title), right,
+  h('button', { class: 'person', 'aria-label': `${ctx.name}: switch person or sign out`, title: ctx.name, onclick: personMenu }, [...ctx.name][0].toUpperCase()));
 const card = (title, actions, ...body) => h('section', { class: 'card' }, h('header', {}, h('h2', {}, title), actions), body);
 const segment = (label, options, value, pick) => h('div', { class: 'seg', role: 'group', 'aria-label': label }, options.map(([v, text]) =>
   h('button', { 'aria-pressed': String(v === value), onclick: () => pick(v) }, text)));
@@ -112,8 +142,8 @@ const entry = (title, sub, row, table, edit) => h('div', { class: 'item' }, h('d
   h('button', { class: 'btn quiet danger', 'aria-label': `Delete ${title}`, onclick: () => act(`${table}/${row.id}`, 'DELETE') }, 'Delete'));
 
 function foodCard(food, x) {
-  const macros = [['Protein', x.protein], ['Carbs', x.carbs], ['Fat', x.fat]].filter(q => q[1] != null);
-  return card('Food', macros.length ? h('span', { class: 'muted small' }, macros.map(q => `${q[0]} ${n(q[1])} g`).join(', ')) : null,
+  const macros = [['Protein', x.protein, ctx.goals.protein], ['Carbs', x.carbs, ctx.goals.carbs], ['Fat', x.fat, ctx.goals.fat]].filter(q => q[1] != null);
+  return card('Food', macros.length ? h('span', { class: 'muted small' }, macros.map(q => `${q[0]} ${n(q[1])}${q[2] ? ` of ${n(q[2])}` : ''} g`).join(', ')) : null,
     ctx.meals.filter(q => food.some(f => f.meal === q)).map(meal => h('div', {}, h('h3', { class: 'muted' }, meal[0].toUpperCase() + meal.slice(1)),
       food.filter(f => f.meal === meal).map(f => entry(f.name, `${n(f.kcal)} kcal`, f, 'food')))));
 }
@@ -355,7 +385,6 @@ async function trendDetail(key, days, periods) {
 
 // ---- settings ----
 
-const reload = async () => { ctx = await api('me'); render(); };
 const put = message => async v => { await api('settings', 'PUT', v); toast(message); await reload(); };
 
 async function settings() {
@@ -385,10 +414,11 @@ async function settings() {
       h('ol', { class: 'how' }, h('li', {}, 'In Samsung Health, open Settings, then Health Connect, and allow all data.'),
         h('li', {}, 'Install the free, open-source app HC Webhook (Play Store or GitHub: mcnaveen/health-connect-webhook) and grant its permissions.'),
         h('li', {}, 'In its Webhooks screen, choose Scan QR code and scan this:')),
+      /\/\/(localhost|127\.|\[::1)/.test(phone.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. Enter this computer’s network address below, for example http://192.168.1.20:8098, and then scan.'),
       h('img', { class: 'qr', src: `api/phone/qr.svg?${Date.now()}`, alt: 'QR code with the webhook address', width: 250, height: 250 }),
       h('div', { class: 'f' }, 'Or enter this address', h('code', {}, phone.url)),
       h('p', { class: 'muted small' }, 'Treat the code and the address like a password: whoever has them can add data to your profile.'),
-      F.form({ parts: [{ key: 'lan_url', label: 'Address of Home Assistant as the phone sees it', value: phone.base }], button: 'Update address', save: put('Address updated. Scan the code again.'),
+      F.form({ parts: [{ key: 'lan_url', label: 'Address of this server as the phone sees it', value: phone.base }], button: 'Update address', save: put('Address updated. Scan the code again.'),
         extra: h('button', { class: 'btn', type: 'button', onclick: async () => { if (confirm('Create a new address? The phone stops syncing until you scan the new code.')) { await act('phone/token', 'POST'); } } }, 'New address') })));
 
   let hassCard = null;
@@ -406,18 +436,29 @@ async function settings() {
       } catch (x) { toast(x.message); e.target.disabled = false; }
     } }, Object.keys(hass.map).length ? 'Change sensors' : 'Choose sensors'));
     const rows = Object.entries(hass.map).map(([k, id]) => { const r = hass.status?.metrics[k]; return h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, hass.metrics[k]), h('div', { class: 'muted small' }, id)), state(r === 'ok' ? true : null, r === 'ok' ? 'Working' : r || 'Waiting')); });
-    hassCard = card('Home Assistant sensors', null, h('p', { class: 'muted' }, 'Use sensors you already have, such as watch steps or a smart scale. Read every 5 minutes. If the phone sends the same data, it is counted once.'), h('div', { class: 'pad' }, rows), h('div', { class: 'pad' }, box));
+    hassCard = card('Home Assistant sensors', null, h('p', { class: 'muted' }, 'Use sensors you already have, such as watch steps or a smart scale. They are read every 5 minutes. If the phone sends the same data, it is counted once.'), h('div', { class: 'pad' }, rows), h('div', { class: 'pad' }, box));
   }
+
+  const account = card('Your account', null, h('p', { class: 'muted' }, ctx.login ? `You sign in as ${ctx.login}.` : 'Home Assistant signs you in. Set a password to also sign in without it, or on a screen where someone else is signed in.'),
+    F.form({ button: ctx.login ? 'Change' : 'Set password', parts: [{ key: 'name', label: 'Name to sign in with', value: ctx.login || ctx.name, autocomplete: 'username' },
+      ctx.by_password && { key: 'old', label: 'Current password', type: 'password', autocomplete: 'current-password' },
+      { key: 'password', label: 'New password, at least 8 characters', type: 'password', autocomplete: 'new-password' }],
+    save: async v => { await api('password', 'PUT', v); toast('Saved. Other devices are signed out.'); reload(); } }));
+  const people = ctx.people && card('People', h('button', { class: 'btn quiet', onclick: () => F.personForm(reload) }, 'Add person'),
+    h('p', { class: 'muted' }, `Everyone has their own data, goals and connections, and sees only their own.${ctx.in_ha ? ' Home Assistant users get an account when they first open HealthDash.' : ''}`),
+    h('div', { class: 'pad' }, ctx.people.map(p => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, p.name), h('div', { class: 'muted small' }, `Signs in with ${[p.ha && 'Home Assistant', p.login && 'a password'].filter(Boolean).join(' or ')}`)),
+      h('button', { class: 'btn quiet', 'aria-label': `Set password for ${p.name}`, onclick: () => F.personForm(reload, p) }, 'Set password'),
+      h('button', { class: 'btn quiet danger', 'aria-label': `Remove ${p.name}`, onclick: () => confirm(`Remove ${p.name} and delete all of their health data? This cannot be undone.`) && act(`people/${p.id}`, 'DELETE') }, 'Remove')))));
 
   return [head('Settings', h('span', { class: 'muted small' }, `${ctx.name}, version ${ctx.version}`)),
     h('div', { class: 'cols' },
       h('div', { class: 'stack' }, phoneCard, hevyCard),
       h('div', { class: 'stack' },
         card('Daily goals', null, F.form({ button: 'Save goals', save: v => put('Goals saved')({ goals: v }), parts: [goal('steps', 'Steps'), goal('active_min', 'Workout minutes'), goal('sleep_h', 'Sleep (hours)'), goal('water_ml', 'Water (ml)'),
-          goal('kcal', 'Calories eaten (kcal)'), goal('protein', 'Protein (g)'), goal('weight', 'Target weight (kg), optional')] })),
+          goal('kcal', 'Calories eaten (kcal)'), goal('protein', 'Protein (g)'), goal('carbs', 'Carbs (g), optional'), goal('fat', 'Fat (g), optional'), goal('weight', 'Target weight (kg), optional')] })),
         card('What to track', null, h('p', { class: 'muted' }, 'Turned off parts are hidden. Their data is kept.'), Object.entries(names).map(([k, label]) => h('label', { class: 'switch' },
           h('input', { type: 'checkbox', checked: m[k], onchange: e => put('Saved')({ modules: { ...m, [k]: e.target.checked } }).catch(x => toast(x.message)) }), label))),
-        hassCard))];
+        account, people, hassCard))];
 }
 
 addEventListener('hashchange', () => { F.close(); render(); });

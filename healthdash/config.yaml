@@ -1,5 +1,5 @@
 name: HealthDash
-version: "1.1.0"
+version: "2.0.0"
 slug: healthdash
 description: Health dashboard and habit tracker with Samsung Health and Hevy sync
 arch:
@@ -13,9 +13,10 @@ panel_icon: mdi:heart-pulse
 panel_title: Health
 panel_admin: false
 homeassistant_api: true
-# Only the phone uses this port. The dashboard itself is reachable through Home Assistant only.
+# 8098 is for the phone. 8099 is the dashboard with its own sign-in page, closed unless you enter a port for it.
 ports:
   8098/tcp: 8098
+  8099/tcp: null
 watchdog: tcp://[HOST]:[PORT:8098]
 # SQLite must not be copied while it is being written.
 backup: cold
