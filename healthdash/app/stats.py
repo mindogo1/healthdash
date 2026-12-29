@@ -25,6 +25,21 @@ def _nights(rows):
     return by_day
 
 
+def _resting(con, uid, nights):
+    """The lowest steady half hour of a night's heart rate, or None if less than three hours were measured.
+
+    Samsung Health keeps its own resting heart rate to itself. The lowest single value would be a dip or a slip of the
+    sensor, and a day without a night would give the pulse of somebody sitting."""
+    parts = {}
+    for n in nights:
+        parts.update(con.execute(
+            "SELECT CAST(ts/900 AS INTEGER),AVG(value) FROM samples WHERE user_id=? AND type='heart_rate' "
+            "AND ts>=? AND ts<? GROUP BY 1", (uid, n["start_ts"], n["end_ts"])).fetchall())
+    if len(parts) < 12:
+        return None
+    return min(((v + parts[t + 1]) / 2 for t, v in parts.items() if t + 1 in parts), default=None)
+
+
 def daily(con, uid, d0, d1, all_day_hr=True):
     """One dict per day. All-day heart rate is up to 1440 rows a day, so skip it where it is not shown."""
     out = {d: {"day": d, "active_min": 0, "workouts": 0, "strength": 0, "run_km": 0, "swim_m": 0, "ride_km": 0,
@@ -62,6 +77,8 @@ def daily(con, uid, d0, d1, all_day_hr=True):
         if any(n["deep_s"] is not None for n in nights):
             for part in ("deep", "rem", "light"):
                 d[part + "_h"] = sum(n[part + "_s"] or 0 for n in nights) / 3600
+        if d.get("resting_hr") is None and (estimate := _resting(con, uid, nights)):
+            d.update(resting_hr=estimate, resting_hr_estimated=True)
     for r in con.execute("SELECT day,SUM(ml) AS v FROM water WHERE user_id=? AND day BETWEEN ? AND ? GROUP BY day", span):
         out[r["day"]]["water_ml"] = r["v"]
     for r in con.execute("SELECT day,SUM(kcal) AS kcal,SUM(protein) AS protein,SUM(carbs) AS carbs,SUM(fat) AS fat "

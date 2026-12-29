@@ -172,6 +172,32 @@ def test_nothing_counts_twice(uid, load, phone_first):
     assert days(uid)["2023-12-31"].get("steps") is None
 
 
+def night(uid, day, bpm, hours=8):
+    """Asleep from midnight, with one heart rate per quarter of an hour."""
+    start = clock.parse(day + "T00:00:00").timestamp()
+    with db.tx() as con:
+        con.execute("INSERT INTO sleep (user_id,ext_id,source,day,start_ts,end_ts) VALUES (?,?,'hc',?,?,?)",
+                    (uid, day, day, start, start + hours * 3600))
+        for i, v in enumerate(bpm):
+            ingest.put_sample(con, uid, "heart_rate", f"at:{start + i * 900}", "x", start + i * 900, day, v)
+
+
+def test_resting_heart_rate_is_estimated(uid, api):  # noqa: F811
+    calm = [60] * 10 + [44, 58] + [50, 52] + [60] * 18  # a dip to 44 is not a steady half hour
+    night(uid, "2026-03-18", calm + [40, 40])  # after waking up at 8: does not count
+    night(uid, "2026-03-19", [55] * 11)  # too little was measured
+    get = lambda day: api.get(f"/api/day?date={day}").get_json()["summary"]
+    d = get("2026-03-18")
+    assert (d["resting_hr"], d["resting_hr_estimated"], d["hr_min"]) == (51, True, 40)
+    assert get("2026-03-19").get("resting_hr") is None
+    trend = api.get("/api/trends/resting_hr?days=30").get_json()
+    assert (trend["summary"]["average"], trend["estimated"]) == (51, 1)
+    with db.tx() as con:  # measured by another app, or entered
+        ingest.put_sample(con, uid, "resting_hr", "own", "x", clock.parse("2026-03-18T09:00:00").timestamp(), "2026-03-18", 48)
+    d = get("2026-03-18")
+    assert d["resting_hr"] == 48 and "resting_hr_estimated" not in d
+
+
 def test_unknown_columns_are_reported(uid, load, caplog):
     out = load(export(table("com.samsung.health.weight", ["when", "kilos"], ["2024-01-10", 80])))
     assert out["useless"] == ["weight"] and "when, kilos" in caplog.text

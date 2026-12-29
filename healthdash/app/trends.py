@@ -183,6 +183,8 @@ def patterns(days, modules):
             other = by_day.get(clock.shift(d["day"], offset))
             if not other or other.get(metric) is None or (METRICS[metric].get("total") and other["day"] == today):
                 continue
+            if name == "sleep_resting_hr" and other.get("resting_hr_estimated"):
+                continue  # a longer night has more half hours to pick the lowest from
             if limit is None:
                 (yes if split(d) else no).append(other[metric])
             elif d.get(split) is not None and not (METRICS[split].get("total") and d["day"] == today):
@@ -247,6 +249,8 @@ def detail(con, uid, key, n):
     shown = [v for v in vals if v[1]] if m.get("weekly") else vals
     high, low = max(shown, key=lambda v: v[1]), min(shown, key=lambda v: v[1])
     out["highest"], out["lowest"] = {"day": high[0], "value": high[1]}, {"day": low[0], "value": low[1]}
+    if key == "resting_hr":
+        out["estimated"] = sum(bool(d.get("resting_hr_estimated")) for d in current)
     if key in ("weight", "body_fat"):
         out["pace"] = _pace(vals)
 

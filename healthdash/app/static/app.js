@@ -131,7 +131,7 @@ async function today(params) {
             sub: x.kcal ? (x.kcal > g.kcal ? `${n(x.kcal - g.kcal)} over goal` : `${n(g.kcal - x.kcal)} left`) : `Goal ${n(g.kcal)}`, acts: [h('button', { class: 'btn', onclick: () => F.foodForm(ctx, day, render) }, 'Log food')] }),
           m.sleep && tile('steps', 'Sleep', hours(x.sleep_h), '', { goal: g.sleep_h, now: x.sleep_h,
             sub: x.deep_h != null ? `Deep ${hours(x.deep_h)}, REM ${hours(x.rem_h)}` : d.sleep.length ? `${clockTime(d.sleep[0].start_ts)} to ${clockTime(d.sleep.at(-1).end_ts)}` : `Goal ${g.sleep_h} h` }),
-          tile('heart', 'Resting heart rate', x.resting_hr ? n(x.resting_hr) : '–', x.resting_hr ? 'bpm' : '', { sub: [x.hr_min && `Range ${n(x.hr_min)} to ${n(x.hr_max)}`, x.hrv && `HRV ${n(x.hrv)} ms`].filter(Boolean).join(', ') || 'No data' }),
+          tile('heart', 'Resting heart rate', x.resting_hr ? n(x.resting_hr) : '–', x.resting_hr ? 'bpm' : '', { sub: [x.resting_hr_estimated && 'Estimated from your sleep', x.hr_min && `Range ${n(x.hr_min)} to ${n(x.hr_max)}`, x.hrv && `HRV ${n(x.hrv)} ms`].filter(Boolean).join(', ') || 'No data' }),
           m.body && tile('body', 'Weight', weight ? n(weight.value, 1) : '–', weight ? 'kg' : '', {
             sub: weight ? (weight.day === day ? 'Measured this day' : `Measured ${dayName(weight.day, { day: 'numeric', month: 'short' })}`) : 'No data', acts: [h('button', { class: 'btn', onclick: () => F.bodyForm(day, render) }, 'Log weight')] }),
           x.spo2 && tile('heart', 'Blood oxygen', n(x.spo2, 1), '%', { sub: 'Average' })),
@@ -367,7 +367,7 @@ async function trendDetail(key, days, periods) {
   const monday = t.points.findIndex(p => new Date(`${p.day}T12:00`).getDay() === 1), whole = weekly && t.weekly && t.points.length > 21;
   const rows = weekly ? byWeek(whole ? t.points.slice(monday) : t.points, ['value', 'deep_h', 'rem_h', 'light_h'], t.weekly) : t.points;
   const goal = t.weekly ? undefined : c.goal;
-  const charts = [h('div', { class: 'span' }, chart({ title: !weekly ? 'Day by day' : t.weekly ? 'Week by week' : 'Weekly averages', note: weekly && t.weekly ? 'The last bar is this week so far' : '', rows, series, kind: look.line ? 'line' : 'bar', fmt: f, axis: look.axis,
+  const charts = [h('div', { class: 'span' }, chart({ title: !weekly ? 'Day by day' : t.weekly ? 'Week by week' : 'Weekly averages', note: weekly && t.weekly ? 'The last bar is this week so far' : t.estimated ? `${t.estimated === c.count ? 'Estimated' : `${n(t.estimated)} of ${n(c.count)} days estimated`}: the lowest steady half hour of heart rate while you slept` : '', rows, series, kind: look.line ? 'line' : 'bar', fmt: f, axis: look.axis,
     goal, goalName: key === 'weight' ? 'Target' : 'Goal' }))];
 
   if (t.bed) charts.push(chart({ title: 'Bedtime and waking up', rows: t.points, kind: 'range', step: 2, fmt: oclock, axis: oclock,

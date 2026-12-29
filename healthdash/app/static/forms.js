@@ -150,9 +150,9 @@ export function habitForm(ctx, done, habit) {
   let weekdays = x.weekdays;
   const cell = f => { const node = field(f); node.input = node.querySelector('input,select'); return node; };
   const parts = {
-    kind: cell({ key: 'kind', label: 'How is it tracked?', type: 'select', value: x.kind, onchange: update,
+    kind: cell({ key: 'kind', label: 'How is it tracked?', type: 'select', value: x.kind, onchange: follow,
       options: { check: 'I tick it off', count: 'I count something', auto: 'Automatically, from my health data' } }),
-    metric: cell({ key: 'metric', label: 'Follows', type: 'select', value: x.metric, onchange: update, options: Object.fromEntries(Object.entries(ctx.auto).map(([k, v]) => [k, v[0]])) }),
+    metric: cell({ key: 'metric', label: 'Follows', type: 'select', value: x.metric, onchange: follow, options: Object.fromEntries(Object.entries(ctx.auto).map(([k, v]) => [k, v[0]])) }),
     dir: cell({ key: 'at_most', label: 'Goal', type: 'select', value: x.at_most ? '1' : '', half: true, options: { '': 'At least', 1: 'At most' } }),
     target: cell({ key: 'target', label: 'Per day', type: 'number', step: 'any', value: x.target, half: true }),
     unit: cell({ key: 'unit', label: 'Unit, for example pages', value: x.unit }),
@@ -163,6 +163,11 @@ export function habitForm(ctx, done, habit) {
     h('button', { type: 'button', 'aria-label': d, 'aria-pressed': String(!!(weekdays >> i & 1)), onclick(e) {
       weekdays ^= 1 << i; e.currentTarget.setAttribute('aria-pressed', String(!!(weekdays >> i & 1)));
     } }, d.slice(0, 2))));
+  // Start from the daily goal: a target left over from ticking off would be 1 ml of water.
+  function follow() {
+    if (parts.kind.input.value === 'auto') parts.target.input.value = ctx.goals[parts.metric.input.value] || 1;
+    update();
+  }
   function update() {
     const kind = parts.kind.input.value, week = parts.freq.input.value === 'week';
     parts.metric.hidden = kind !== 'auto'; parts.unit.hidden = kind !== 'count';
@@ -170,7 +175,7 @@ export function habitForm(ctx, done, habit) {
     parts.target.firstChild.textContent = kind === 'auto' ? `Per day (${ctx.auto[parts.metric.input.value][1]})` : 'Per day';
     days.hidden = week; parts.per.hidden = !week;
   }
-  update();
+  if (habit) update(); else follow();
   open(habit ? 'Edit habit' : 'New habit', form({
     parts: [{ key: 'name', label: 'Name', value: x.name, placeholder: 'Read, stretch, no sugar…' },
       { key: 'icon', label: 'Emoji, optional', value: x.icon },

@@ -44,6 +44,9 @@ Good to know:
 - If you change the port in Home Assistant, new codes use it. In a phone that is already connected, use Change address.
 - The connection is plain HTTP. Do not forward the port on your router. Through it, only phones you connected can read
   or add anything.
+- Samsung Health does not share its resting heart rate. HealthDash estimates it: the lowest steady half hour of heart rate
+  while you slept. It needs a recorded night with at least three hours of heart rate, and can differ from Samsung's number
+  by a few beats. A value from another app, or one you enter yourself, is used instead.
 - Cycle and sexual health data is never read.
 
 ### Older data

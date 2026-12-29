@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.4.0
+
+- Resting heart rate, which Samsung Health does not share, is estimated from the heart rate during sleep. A value from
+  another app or one you enter comes first
+- A habit that follows your data, such as water, starts with your daily goal as its target instead of 1
+
 ## 2.3.0
 
 - Older Samsung Health data: import the export of Samsung Health ("Download personal data") in Settings. It brings steps,

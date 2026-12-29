@@ -150,6 +150,10 @@ MIGRATIONS = [
     ALTER TABLE activities ADD COLUMN edited REAL NOT NULL DEFAULT 0;
     ALTER TABLE habit_logs ADD COLUMN edited REAL NOT NULL DEFAULT 0;
     """,
+    # The heart rate of one night, for estimating the resting heart rate.
+    """
+    CREATE INDEX samples_heart ON samples (user_id, ts, value) WHERE type='heart_rate';
+    """,
 ]
 
 DEFAULTS = {
