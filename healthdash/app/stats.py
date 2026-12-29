@@ -164,7 +164,7 @@ def habits(con, uid, day, history=182, archived=False):
     rows = [dict(r) for r in con.execute(
         "SELECT * FROM habits WHERE user_id=? AND archived<=? ORDER BY archived,sort,id", (uid, int(archived)))]
     today = clock.today()
-    start = min(clock.monday(clock.shift(today, -history)), day)
+    start = min(clock.monday(clock.shift(today, -history)), clock.shift(day, -6))
     auto = daily(con, uid, start, max(today, day), all_day_hr=False) if any(h["kind"] == "auto" for h in rows) else {}
     for h in rows:
         if h["kind"] == "auto":

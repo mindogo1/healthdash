@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+
+- Today: choosing a day in the row of days no longer hides the days after it
+
 ## 2.4.0
 
 - Resting heart rate, which Samsung Health does not share, is estimated from the heart rate during sleep. A value from

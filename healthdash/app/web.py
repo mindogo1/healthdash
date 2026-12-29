@@ -483,7 +483,10 @@ def ui_app(phones_only=False):
                 **{f"activities/{a['id']}": {**a, "sets": sets_of(con, a["id"])} for a in recent}})
 
     def day_data(con, day):
-        week = clock.days(clock.shift(day, -6), day)
+        # The last seven days stay where they are while one of them is chosen; an older day is in the middle.
+        today = clock.today()
+        end = today if day >= clock.shift(today, -6) else clock.shift(day, 3)
+        week = clock.days(clock.shift(end, -6), end)
         habit_rows = stats.habits(con, g.uid, day, history=30)
         strip = []
         for d in week:
@@ -502,7 +505,7 @@ def ui_app(phones_only=False):
             last[kind] = dict(row) if row else None
         args = (g.uid, day)
         return dict(
-            day=day, today=clock.today(), summary=summary, last=last, strip=strip, habits=habit_rows,
+            day=day, today=today, summary=summary, last=last, strip=strip, habits=habit_rows,
             activities=activities.fetch(con, g.uid, "AND a.day=?", (day,)),
             water=[dict(r) for r in con.execute(
                 "SELECT id,ts,ml,source FROM water WHERE user_id=? AND day=? ORDER BY ts DESC", args)],

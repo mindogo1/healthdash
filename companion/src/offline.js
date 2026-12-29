@@ -385,9 +385,9 @@ export function withEaten(v, queue, today) {
 
 /* A day this phone has never loaded: the habits are known, the rest is empty. */
 export function blankDay(near, day, today) {
-  const strip = [];
+  const strip = [], end = day >= move(today, -6) ? today : move(day, 3); // like day_data in web.py
   for (let i = -6; i <= 0; i++) {
-    const at = move(day, i);
+    const at = move(end, i);
     strip.push(near.strip.find(q => q.day === at) || { day: at, done: 0, due: near.habits.filter(h => !h.per_week && h.weekdays >> weekday(at) & 1).length });
   }
   const sameWeek = move(day, -weekday(day)) === move(near.day, -weekday(near.day));

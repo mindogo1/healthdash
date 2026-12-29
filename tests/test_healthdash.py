@@ -901,3 +901,14 @@ def test_pairing_page(phone):
     code = phone.ann.post("/api/phones").get_json()["code"]
     assert phone.ann.get(f"/api/phones/qr.svg?code={code}").mimetype == "image/svg+xml"
     assert phone.ann.get("/api/phones/qr.svg?code=http://example.com").status_code == 404
+
+
+def test_row_of_days_keeps_later_days(api, user):
+    api.post("/api/habits", json={"name": "Read", "kind": "check", "weekdays": 127})
+    api.post("/api/habits/1/log", json={"date": "2026-01-07", "value": 1})
+    row = lambda d: [q["day"] for q in api.get(f"/api/day?date={d}").get_json()["strip"]]
+    week = clock.days("2026-03-14", "2026-03-20")
+    assert row("") == row("2026-03-17") == row("2026-03-14") == week
+    assert row("2026-03-13") == clock.days("2026-03-10", "2026-03-16")
+    strip = api.get("/api/day?date=2026-01-10").get_json()["strip"]
+    assert (strip[0]["day"], strip[0]["done"], strip[-1]["day"]) == ("2026-01-07", 1, "2026-01-13")
