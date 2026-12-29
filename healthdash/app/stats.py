@@ -25,8 +25,10 @@ def _nights(rows):
     return by_day
 
 
-def daily(con, uid, d0, d1):
-    out = {d: {"day": d, "active_min": 0, "workouts": 0, "strength": 0, "run_km": 0, "swim_m": 0, "ride_km": 0}
+def daily(con, uid, d0, d1, all_day_hr=True):
+    """One dict per day. All-day heart rate is up to 1440 rows a day, so skip it where it is not shown."""
+    out = {d: {"day": d, "active_min": 0, "workouts": 0, "strength": 0, "run_km": 0, "swim_m": 0, "ride_km": 0,
+               "volume_kg": 0}
            for d in clock.days(d0, d1)}
     span = (uid, d0, d1)
 
@@ -37,10 +39,11 @@ def daily(con, uid, d0, d1):
             f"WHERE user_id=? AND day BETWEEN ? AND ? AND type IN ({marks}) GROUP BY day,type,origin) "
             "GROUP BY day,type", (*span, *TOTALS)):
         out[r["day"]][r["type"]] = r["v"]
-    marks = ",".join("?" * len(AVERAGES))
+    averages = [t for t in AVERAGES if all_day_hr or t != "heart_rate"]
+    marks = ",".join("?" * len(averages))
     for r in con.execute(
             f"SELECT day,type,AVG(value) AS v,MIN(COALESCE(lo,value)) AS lo,MAX(COALESCE(hi,value)) AS hi FROM samples "
-            f"WHERE user_id=? AND day BETWEEN ? AND ? AND type IN ({marks}) GROUP BY day,type", (*span, *AVERAGES)):
+            f"WHERE user_id=? AND day BETWEEN ? AND ? AND type IN ({marks}) GROUP BY day,type", (*span, *averages)):
         out[r["day"]][r["type"]] = r["v"]
         if r["type"] == "heart_rate":
             out[r["day"]].update(hr_min=r["lo"], hr_max=r["hi"])
@@ -69,7 +72,12 @@ def daily(con, uid, d0, d1):
         d = out[a["day"]]
         d["workouts"] += 1
         d["active_min"] += a["duration_s"] / 60
+        d["volume_kg"] += a["volume_kg"] or 0
         dist = a["distance_m"] or 0
+        if dist and a["duration_s"] and a["type"] in ("run", "swim"):
+            timed = d.setdefault("_" + a["type"], [0, 0])
+            timed[0] += a["duration_s"] / 60
+            timed[1] += dist
         if a["type"] == "strength":
             d["strength"] += 1
         elif a["type"] == "run":
@@ -81,6 +89,10 @@ def daily(con, uid, d0, d1):
     for d in out.values():
         if d.get("distance") is not None:
             d["distance_km"] = d["distance"] / 1000
+        for kind, name, unit in (("_run", "run_pace", 1000), ("_swim", "swim_pace", 100)):
+            if kind in d:
+                minutes, metres = d.pop(kind)
+                d[name] = minutes / metres * unit
     return out
 
 
@@ -136,7 +148,7 @@ def habits(con, uid, day, history=182, archived=False):
         "SELECT * FROM habits WHERE user_id=? AND archived<=? ORDER BY archived,sort,id", (uid, int(archived)))]
     today = clock.today()
     start = min(clock.monday(clock.shift(today, -history)), day)
-    auto = daily(con, uid, start, max(today, day)) if any(h["kind"] == "auto" for h in rows) else {}
+    auto = daily(con, uid, start, max(today, day), all_day_hr=False) if any(h["kind"] == "auto" for h in rows) else {}
     for h in rows:
         if h["kind"] == "auto":
             values = {d: v.get(h["metric"]) for d, v in auto.items() if v.get(h["metric"])}

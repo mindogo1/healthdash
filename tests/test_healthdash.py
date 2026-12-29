@@ -1,5 +1,6 @@
 import json
 import os
+import random
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -11,7 +12,7 @@ import pytest
 
 os.environ["HEALTHDASH_DEV"] = "1"
 sys.path.insert(0, str(Path(__file__).parents[1] / "healthdash"))
-from app import clock, db, hass, hevy, ingest, stats, web  # noqa: E402
+from app import clock, db, hass, hevy, ingest, stats, trends, web  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -384,3 +385,116 @@ def test_scale_ignores_other_people(user, monkeypatch):
     assert day(user["id"], "2026-03-20")["weight"] == 81.4
     assert "steps" not in day(user["id"], "2026-03-20")  # yesterday's last value, seen after midnight
     assert day(user["id"], "2026-03-19")["steps"] == 5000
+
+
+# ---- trends ----
+
+def fill(uid, metric, values, last="2026-03-20"):
+    """One value per day, the final one on `last`; None leaves a gap."""
+    with db.tx() as con:
+        for i, v in enumerate(reversed(values)):
+            d = clock.shift(last, -i)
+            if v is not None:
+                ingest.put_sample(con, uid, metric, f"t:{d}", "test", clock.parse(d + "T12:00:00").timestamp(), d, v)
+
+
+def card(api, key, days=7):
+    return next((c for c in api.get(f"/api/trends?days={days}").get_json()["cards"] if c["key"] == key), None)
+
+
+def test_trend_compares_periods_and_leaves_out_unfinished_today(user, api):
+    fill(user["id"], "steps", [5000] * 7 + [10000] * 6 + [100])
+    c = card(api, "steps")
+    assert (c["average"], c["previous"], c["percent"], c["good"]) == (10000, 5000, 1, True)
+    assert (c["goal_days"], c["count"]) == (6, 6)
+
+
+def test_trend_is_not_compared_with_a_half_empty_past(user, api):
+    fill(user["id"], "steps", [5000] * 10)
+    assert "change" not in card(api, "steps") and card(api, "steps")["average"] == 5000
+    fill(user["id"], "hrv", [40] + [None] * 6 + [50] * 7)  # one old reading is no baseline
+    assert "change" not in card(api, "hrv")
+
+
+def test_lower_resting_heart_rate_is_better_and_weight_follows_the_target(user, api):
+    fill(user["id"], "resting_hr", [60] * 7 + [55] * 7)
+    fill(user["id"], "weight", [80] * 7 + [79] * 7)
+    assert card(api, "resting_hr")["good"] is True
+    assert card(api, "weight")["good"] is None
+    goals = {**db.DEFAULTS["goals"], "weight": 85}
+    assert api.put("/api/settings", json={"goals": goals}).status_code == 200
+    assert card(api, "weight")["good"] is False
+
+
+def test_workouts_are_per_week_and_rest_days_count(user, api):
+    fill(user["id"], "steps", [5000] * 14)  # tracking for exactly two weeks
+    for d, minutes in (("2026-03-08", 30), ("2026-03-15", 60), ("2026-03-18", 60)):
+        api.post("/api/activities", json={"type": "run", "minutes": minutes, "distance_km": minutes / 6, "at": d + "T08:00:00+02:00"})
+    c = card(api, "active_min")
+    assert (round(c["average"]), round(c["previous"])) == (120, 30)
+    assert card(api, "run_pace")["average"] == pytest.approx(6)
+    assert card(api, "swim_m") is None  # nothing to show, no empty card
+    assert card(api, "active_min", "all")["average"] == pytest.approx(150 / 14 * 7)
+
+
+def test_hidden_modules_leave_the_wall(user, api):
+    fill(user["id"], "weight", [80] * 7)
+    assert card(api, "weight")
+    api.put("/api/settings", json={"modules": {"water": True, "food": True, "sleep": True, "body": False}})
+    assert card(api, "weight") is None
+
+
+def sleep_nights(uid, hours_by_day):
+    with db.tx() as con:
+        for d, h in hours_by_day.items():
+            end = clock.parse(d + "T07:00:00").timestamp()
+            con.execute("INSERT INTO sleep (user_id,ext_id,source,day,start_ts,end_ts) VALUES (?,?,'hc',?,?,?)",
+                        (uid, d, d, end - h * 3600, end))
+
+
+@pytest.mark.parametrize("effect,expected", [(0.8, ["workout_sleep"]), (0, [])])
+def test_patterns_find_a_real_link_and_not_noise(user, api, effect, expected):
+    rnd, nights = random.Random(5), {}
+    for i in range(80):
+        d = clock.shift("2026-03-20", -i)
+        trained = i % 3 == 0
+        if trained:
+            api.post("/api/activities", json={"type": "run", "minutes": 40, "at": d + "T08:00:00+02:00"})
+        if i:
+            nights[clock.shift(d, 1)] = 7 + rnd.uniform(-.7, .7) + (effect if trained else 0)
+    sleep_nights(user["id"], nights)
+    p = api.get("/api/trends?days=90").get_json()["patterns"]
+    assert [f["key"] for f in p["found"]] == expected and p["tested"] >= 1
+
+
+def test_bedtime_before_midnight_is_negative(user, api):
+    sleep_nights(user["id"], {clock.shift("2026-03-20", -i): 8 + (i % 2) for i in range(10)})
+    t = api.get("/api/trends/sleep_h?days=30").get_json()
+    assert t["points"][-1]["bed"] == -1 and t["points"][-1]["wake"] == 7
+    assert t["wake"] == {"median": 7, "varies": 0} and t["bed"]["varies"] == .5
+
+
+def test_detail_rolling_weekdays_months_and_pace(user, api):
+    fill(user["id"], "weight", [90 - i * .1 for i in range(60)])
+    t = api.get("/api/trends/weight?days=30").get_json()
+    assert t["pace"] == pytest.approx(-.7)
+    assert t["points"][0]["average"] == pytest.approx(90 - 27 * .1)  # the days before the period feed the average
+    assert len(t["weekdays"]) == 7 and [m["day"] for m in t["months"]] == ["2026-01-01", "2026-02-01", "2026-03-01"]
+    assert t["highest"]["value"] == pytest.approx(87) and t["lowest"]["day"] == "2026-03-20"
+
+
+def test_trends_edge_cases(user, api):
+    for days in (7, 365, "all"):
+        assert api.get(f"/api/trends?days={days}").get_json()["cards"] == []
+        for key in trends.METRICS:
+            assert api.get(f"/api/trends/{key}?days={days}").get_json()["summary"] is None
+    assert api.get("/api/trends/nope").status_code == 404
+    assert api.get("/api/trends?days=x").status_code == 400
+    fill(user["id"], "steps", [5000])  # first day: only today, which does not count yet
+    assert card(api, "steps") is None
+
+
+def test_latest_workout_is_the_last_one_not_a_rest_day(user, api):
+    api.post("/api/activities", json={"type": "run", "minutes": 30, "distance_km": 5, "at": "2026-03-17T08:00:00+02:00"})
+    c = card(api, "run_km", 30)
+    assert (c["latest"], c["latest_day"]) == (5, "2026-03-17")

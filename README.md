@@ -7,7 +7,8 @@ SQLite database on your own machine and is part of Home Assistant backups.
   on fixed days or a number of times a week, with streaks and history
 - **Workouts, runs and swims** by hand, from Samsung Health and from Hevy, including sets, personal records
   and sets per muscle. A gym session recorded by both the watch and Hevy counts once
-- **Steps, sleep, heart rate, weight, water and calories**, with goals and trends
+- **Steps, sleep, heart rate, weight, water and calories**, with goals
+- **Trends** for health and exercise, compared with the period before, with a detail page for each
 - **One profile per Home Assistant user**, created the first time each person opens it
 
 ## Install

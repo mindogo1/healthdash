@@ -13,7 +13,7 @@ import segno
 from flask import Flask, abort, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import activities, clock, db, hass, hevy, ingest, stats
+from . import activities, clock, db, hass, hevy, ingest, stats, trends
 
 DEV = os.environ.get("HEALTHDASH_DEV") == "1"
 INGRESS_PROXY = "172.30.32.2"
@@ -250,10 +250,20 @@ def ui_app():
         today = clock.today()
         return clock.shift(today, 1 - days), today
 
-    @app.get("/api/range")
-    def range_view():
+    def trend_days():
+        return None if request.args.get("days") == "all" else len(clock.days(*span()))
+
+    @app.get("/api/trends")
+    def trend_wall():
         with db.ro() as con:
-            return jsonify(days=list(stats.daily(con, g.uid, *span()).values()))
+            return jsonify(trends.wall(con, g.uid, trend_days()))
+
+    @app.get("/api/trends/<metric>")
+    def trend_detail(metric):
+        if metric not in trends.METRICS:
+            abort(404)
+        with db.ro() as con:
+            return jsonify(trends.detail(con, g.uid, metric, trend_days()))
 
     @app.get("/api/training")
     def training():

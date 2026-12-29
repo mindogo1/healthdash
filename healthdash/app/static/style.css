@@ -115,6 +115,19 @@ span.check { border-style: dashed; } span.check.on { border-style: solid; }
 .tile .acts { display: flex; gap: 6px; margin-top: auto; padding-top: 8px; flex-wrap: wrap; }
 .tile .acts .btn { padding: 4px 10px; min-height: 34px; font-size: 13.5px; }
 
+/* trends */
+.lead { margin: -8px 0 18px; }
+.wall { margin-bottom: 26px; }
+.wall > h2 { font-size: 19px; letter-spacing: -.01em; margin-bottom: 12px; }
+.trends { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+.trend { flex-direction: row; align-items: center; color: inherit; text-decoration: none; min-height: 104px; }
+.trend:hover { border-color: var(--axis); }
+.trend .value { font-size: 23px; margin: 2px 0; }
+.spark { flex: none; } .spark path { stroke: var(--axis); }
+.up { color: var(--good); } .down { color: var(--danger); }
+.back { color: var(--accent); text-decoration: none; font-weight: 580; display: inline-block; padding: 4px 0; }
+.pair { margin-top: 8px; } .pair .track { flex: 1; } .pair i { display: block; height: 14px; border-radius: 0 4px 4px 0; } .pair b { min-width: 86px; text-align: right; }
+
 /* lists */
 .item { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--line); width: 100%; background: none; border-width: 1px 0 0; text-align: left; }
 .item:first-child { border-top: 0; padding-top: 2px; }
@@ -144,6 +157,7 @@ th:last-child, td:last-child { padding-right: 0; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); margin-top: 8px; }
 .legend span { display: inline-flex; gap: 6px; align-items: center; }
 .legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+.legend i.line { width: 16px; height: 2px; border-radius: 1px; } .legend i.dot { border-radius: 50%; opacity: .5; }
 .hbar { display: grid; grid-template-columns: 96px minmax(0, 1fr) 34px; gap: 10px; align-items: center; padding: 4px 0; font-size: 14px; }
 .hbar .bar { height: 14px; border-radius: 0 4px 4px 0; background: var(--move); min-width: 2px; }
 #tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px #0003; padding: 8px 12px; font-size: 13px; max-width: 240px; }

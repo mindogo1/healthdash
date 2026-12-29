@@ -1,5 +1,5 @@
 import { h, s, $, api, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
-import { chart, byWeek, ring, heatmap, hideTip } from './charts.js';
+import { chart, byWeek, ring, heatmap, hideTip, spark } from './charts.js';
 import * as F from './forms.js';
 
 const main = $('main');
@@ -230,33 +230,127 @@ function liftCard(lifts) {
 
 // ---- trends ----
 
+const mmss = m => { const t = Math.round(m * 60); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
+const oclock = v => { const m = Math.round((((v % 24) + 24) % 24) * 60) % 1440; return new Date(2000, 0, 1, 0, m).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+// How each metric looks. diff: a change reads better in its own unit than in percent.
+const unit = (u, digits = 0) => v => `${n(v, digits)}${u}`;
+const LOOK = {
+  sleep_h: { color: 'steps', fmt: hours, axis: unit('h', 1), diff: true },
+  resting_hr: { color: 'heart', fmt: unit(' bpm', 1), axis: unit('', 1), line: true, diff: true },
+  hrv: { color: 'heart', fmt: unit(' ms'), axis: unit('', 1), line: true, diff: true },
+  spo2: { color: 'heart', fmt: unit('%', 1), axis: unit('', 1), line: true, diff: true },
+  respiratory_rate: { color: 'heart', fmt: unit(' a min', 1), axis: unit('', 1), line: true, diff: true },
+  weight: { color: 'body', fmt: unit(' kg', 1), axis: unit('', 1), line: true, diff: true },
+  body_fat: { color: 'body', fmt: unit('%', 1), axis: unit('', 1), line: true, diff: true },
+  water_ml: { color: 'water', fmt: unit(' ml'), axis: unit('') },
+  kcal: { color: 'food', fmt: unit(' kcal'), axis: unit('') },
+  protein: { color: 'food', fmt: unit(' g'), axis: unit('') },
+  steps: { color: 'steps', fmt: unit(''), axis: unit('') },
+  distance_km: { color: 'steps', fmt: unit(' km', 1), axis: unit('', 1) },
+  active_kcal: { color: 'move', fmt: unit(' kcal'), axis: unit('') },
+  active_min: { color: 'move', fmt: mins, axis: unit(' min') },
+  workouts: { color: 'move', fmt: unit('', 1), axis: unit('', 1), diff: true },
+  run_km: { color: 'steps', fmt: unit(' km', 1), axis: unit('', 1) },
+  run_pace: { color: 'steps', fmt: v => `${mmss(v)} /km`, axis: mmss, line: true, diff: true },
+  swim_m: { color: 'water', fmt: unit(' m'), axis: unit('') },
+  swim_pace: { color: 'water', fmt: v => `${mmss(v)} /100 m`, axis: mmss, line: true, diff: true },
+  ride_km: { color: 'steps', fmt: unit(' km', 1), axis: unit('', 1) },
+  volume_kg: { color: 'move', fmt: unit(' kg'), axis: unit('') },
+  vo2_max: { color: 'heart', fmt: unit('', 1), axis: unit('', 1), line: true, diff: true },
+};
+const PERIODS = [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['365', 'Year'], ['all', 'All']];
+const paint = key => `var(--${LOOK[key].color})`;
+
+function change(c) {
+  if (c.change == null) return h('span', { class: 'muted small' }, 'Nothing to compare with yet');
+  const look = LOOK[c.key], size = Math.abs(c.change), before = look.fmt(c.previous);
+  if (look.fmt(c.average) === before || (c.percent != null && Math.abs(c.percent) < (look.diff ? .01 : .02))) return h('span', { class: 'muted small' }, 'About the same as before');
+  const text = look.diff || c.percent == null || Math.abs(c.percent) > 5 ? look.fmt(size) : `${n(100 * Math.abs(c.percent))}%`;
+  return h('span', { class: 'small' }, h('b', { class: c.good == null ? '' : c.good ? 'up' : 'down' }, `${c.change > 0 ? '▲' : '▼'} ${text}`), h('span', { class: 'muted' }, ` from ${before}`));
+}
+
+const PATTERNS = {
+  workout_sleep: p => ['Sleep after a workout day', 'After a workout', 'After a rest day'],
+  workout_resting_hr: p => ['Resting heart rate after a workout day', 'After a workout', 'After a rest day'],
+  workout_hrv: p => ['Heart rate variability after a workout day', 'After a workout', 'After a rest day'],
+  sleep_steps: p => ['Steps after a longer night', `Over ${hours(p.limit)} of sleep`, 'Shorter nights'],
+  sleep_kcal: p => ['Calories eaten after a longer night', `Over ${hours(p.limit)} of sleep`, 'Shorter nights'],
+  sleep_hrv: p => ['Heart rate variability after a longer night', `Over ${hours(p.limit)} of sleep`, 'Shorter nights'],
+  sleep_resting_hr: p => ['Resting heart rate after a longer night', `Over ${hours(p.limit)} of sleep`, 'Shorter nights'],
+  steps_sleep: p => ['Sleep after an active day', `Over ${n(p.limit)} steps`, 'Fewer steps'],
+};
+
 async function trends(params) {
-  const days = +(params.get('days') || 30), { goals: g, modules: m } = ctx;
-  const { days: all } = await api(`range?days=${days}`);
-  // Start where the data starts, so a new installation does not show a mostly empty year.
-  const first = all.findIndex(r => ['steps', 'sleep_h', 'weight', 'resting_hr', 'water_ml', 'kcal'].some(k => r[k] != null));
-  const raw = first > 0 ? all.slice(Math.min(first, all.length - 7)) : all;
-  const weekly = raw.length > 92;
-  const plot = (title, keys, opts) => {
-    const seen = raw.filter(r => keys.some(k => r[k.key] != null));
-    const avg = seen.length && seen.reduce((a, r) => a + keys.reduce((b, k) => b + (r[k.key] || 0), 0), 0) / seen.length;
-    return chart({ title, rows: weekly ? byWeek(raw, keys.map(k => k.key)) : raw, series: keys, note: avg ? `${opts.avgLabel || 'Average'} ${opts.fmt(avg)}${weekly ? ', shown as weekly averages' : ''}` : '', ...opts });
+  const days = params.get('days') || '30', metric = params.get('m');
+  const periods = segment('Period', PERIODS, days, v => go('trends', metric ? { m: metric, days: v } : { days: v }));
+  if (LOOK[metric]) return trendDetail(metric, days, periods);
+  const t = await api(`trends?days=${days}`);
+  const tile = c => h('a', { class: 'tile trend', href: `#/trends?m=${c.key}&days=${days}`, c: paint(c.key) },
+    h('div', { class: 'grow' }, h('div', { class: 'label' }, h('span', { class: 'dot' }), c.name),
+      h('div', { class: 'value' }, LOOK[c.key].fmt(c.average), c.weekly && h('small', {}, ' a week')), days !== 'all' && change(c),
+      c.goal_days != null && h('div', { class: 'muted small' }, `Goal met on ${c.goal_days} of ${c.count} days`)),
+    spark(c.spark, paint(c.key)));
+  const wall = (section, title, hint) => {
+    const cards = t.cards.filter(c => c.section === section);
+    return h('section', { class: 'wall' }, h('h2', {}, title), cards.length ? h('div', { class: 'trends' }, cards.map(tile)) : h('div', { class: 'card muted' }, hint));
   };
-  const hAxis = v => `${n(v, 1)}h`;
-  return [head('Trends', segment('Period', [[7, '7 days'], ...RANGES], days, v => go('trends', { days: v }))),
-    h('div', { class: 'cols' },
-      plot('Steps', [{ key: 'steps', name: 'Steps', color: 'var(--steps)' }], { goal: g.steps, fmt: v => n(v) }),
-      m.sleep && (raw.some(r => r.deep_h != null)
-        ? plot('Sleep', [{ key: 'deep_h', name: 'Deep', color: 'var(--sleep-deep)' }, { key: 'rem_h', name: 'REM', color: 'var(--sleep-rem)' }, { key: 'light_h', name: 'Light', color: 'var(--sleep-light)' }], { goal: g.sleep_h, fmt: hours, axis: hAxis })
-        : plot('Sleep', [{ key: 'sleep_h', name: 'Sleep', color: 'var(--steps)' }], { goal: g.sleep_h, fmt: hours, axis: hAxis })),
-      m.body && plot('Weight', [{ key: 'weight', name: 'Weight', color: 'var(--body)' }], { kind: 'line', goal: g.weight, goalName: 'Target', fmt: v => `${n(v, 1)} kg`, axis: v => n(v, 1) }),
-      m.body && raw.some(r => r.body_fat) && plot('Body fat', [{ key: 'body_fat', name: 'Body fat', color: 'var(--body)' }], { kind: 'line', fmt: v => `${n(v, 1)}%`, axis: v => n(v, 1) }),
-      plot('Resting heart rate', [{ key: 'resting_hr', name: 'Resting', color: 'var(--heart)' }], { kind: 'line', fmt: v => `${n(v)} bpm`, axis: v => n(v, 1) }),
-      raw.some(r => r.hrv) && plot('Heart rate variability', [{ key: 'hrv', name: 'HRV', color: 'var(--heart)' }], { kind: 'line', fmt: v => `${n(v)} ms`, axis: v => n(v, 1) }),
-      m.water && plot('Water', [{ key: 'water_ml', name: 'Water', color: 'var(--water)' }], { goal: g.water_ml, fmt: v => `${n(v)} ml`, axis: v => n(v) }),
-      m.food && plot('Calories eaten', [{ key: 'kcal', name: 'Calories', color: 'var(--food)' }], { goal: g.kcal, fmt: v => `${n(v)} kcal`, axis: v => n(v) }),
-      m.food && raw.some(r => r.protein) && plot('Protein', [{ key: 'protein', name: 'Protein', color: 'var(--food)' }], { goal: g.protein, fmt: v => `${n(v)} g`, axis: v => n(v) }),
-      raw.some(r => r.vo2_max) && plot('VO₂ max', [{ key: 'vo2_max', name: 'VO₂ max', color: 'var(--heart)' }], { kind: 'line', fmt: v => n(v, 1) }))];
+  const span = `${dayName(t.start, { day: 'numeric', month: 'short', year: 'numeric' })} to today`;
+  return [head('Trends', periods),
+    h('p', { class: 'muted lead' }, days === 'all' ? `Averages from ${span}.` : t.compared ? `Averages from ${span}, compared with the ${t.days} days before.` : `Averages from ${span}. Comparisons appear once there are two full periods of data.`),
+    wall('health', 'Health', 'Sleep, heart rate, weight, water and food show up here once there is data.'),
+    wall('exercise', 'Exercise', 'Steps, workouts, runs and swims show up here once there is data.'),
+    patternCard(t.patterns)];
+}
+
+function patternCard({ tested, found }) {
+  const row = p => {
+    const [title, a, b] = PATTERNS[p.key](p), f = LOOK[p.metric].fmt, top = Math.max(p.with, p.without);
+    const bar = (label, v, count) => h('div', { class: 'pair' }, h('span', { class: 'muted small' }, `${label} (${count} days)`),
+      h('div', { class: 'row' }, h('div', { class: 'track' }, h('i', { css: { width: 100 * v / top + '%', background: paint(p.metric) } })), h('b', { class: 'num' }, f(v))));
+    return h('div', {}, h('h3', {}, title), bar(a, p.with, p.n_with), bar(b, p.without, p.n_without));
+  };
+  return h('section', { class: 'wall' }, h('h2', {}, 'What goes together'), h('div', { class: 'card stack' },
+    found.length ? h('div', { class: 'cols' }, found.map(row)) : h('p', { class: 'muted' }, tested ? `Compared ${tested} pairs, such as sleep after workout days. None differ clearly in this period.` : 'Needs a few weeks of sleep, steps or workouts in the chosen period. Try a longer one.'),
+    found.length > 0 && h('p', { class: 'muted small' }, `Clear differences among ${tested} comparisons. They show what happens together, not what causes what.`)));
+}
+
+async function trendDetail(key, days, periods) {
+  const t = await api(`trends/${key}?days=${days}`), look = LOOK[key], color = paint(key), c = t.summary, f = look.fmt;
+  const top = [h('a', { class: 'back', href: `#/trends?days=${days}` }, '‹ All trends'), head(t.name, periods)];
+  if (!c) return [...top, h('div', { class: 'card muted' }, 'No data in this period. Try a longer one.')];
+  const on = day => dayName(day, { weekday: 'short', day: 'numeric', month: 'short', year: day.slice(0, 4) === t.end.slice(0, 4) ? undefined : 'numeric' });
+  const stat = (label, value, sub) => h('div', { class: 'tile' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub instanceof Node ? sub : h('div', { class: 'muted small' }, sub));
+  const best = t.better === 'down' ? ['lowest', 'highest'] : ['highest', 'lowest'];
+  const names = t.better ? ['Best', t.weekly ? 'Smallest' : 'Weakest'] : ['Highest', 'Lowest'];
+  const fourth = c.goal_days != null ? stat('Goal met', `${Math.round(100 * c.goal_days / c.count)}%`, `${c.goal_days} of ${c.count} days, ${c.at_most ? 'at most' : 'at least'} ${f(c.goal)}`)
+    : t.pace != null ? stat('Pace', `${t.pace > 0 ? '+' : t.pace < 0 ? '−' : ''}${n(Math.abs(t.pace), 2)} ${key === 'weight' ? 'kg' : '%'}`, c.goal ? `a week, target ${f(c.goal)}` : 'a week, straight line through all values')
+      : stat('Latest', f(c.latest), on(c.latest_day));
+
+  const weekly = t.weekly ? t.points.length > 7 : t.points.length > 92, stages = key === 'sleep_h' && t.points.some(p => p.deep_h != null);
+  const main = stages ? [{ key: 'deep_h', name: 'Deep', color: 'var(--sleep-deep)' }, { key: 'rem_h', name: 'REM', color: 'var(--sleep-rem)' }, { key: 'light_h', name: 'Light', color: 'var(--sleep-light)' }]
+    : [{ key: 'value', name: t.name, color, as: look.line && !weekly ? 'dot' : undefined }];
+  const series = weekly || t.weekly ? main : [...main, { key: 'average', name: '7-day average', color: look.line ? color : 'var(--ink)', as: 'line' }];
+  // A week cut off by the start of the period would look like a weak one.
+  const monday = t.points.findIndex(p => new Date(`${p.day}T12:00`).getDay() === 1), whole = weekly && t.weekly && t.points.length > 21;
+  const rows = weekly ? byWeek(whole ? t.points.slice(monday) : t.points, ['value', 'deep_h', 'rem_h', 'light_h'], t.weekly) : t.points;
+  const goal = t.weekly ? undefined : c.goal;
+  const charts = [h('div', { class: 'span' }, chart({ title: !weekly ? 'Day by day' : t.weekly ? 'Week by week' : 'Weekly averages', note: weekly && t.weekly ? 'The last bar is this week so far' : '', rows, series, kind: look.line ? 'line' : 'bar', fmt: f, axis: look.axis,
+    goal, goalName: key === 'weight' ? 'Target' : 'Goal' }))];
+
+  if (t.bed) charts.push(chart({ title: 'Bedtime and waking up', rows: t.points, kind: 'range', step: 2, fmt: oclock, axis: oclock,
+    note: `Usually ${oclock(t.bed.median)} to ${oclock(t.wake.median)}. Bedtime varies by ${mins(t.bed.varies * 60)}, waking up by ${mins(t.wake.varies * 60)}.`,
+    series: [{ key: 'bed', name: 'asleep', color }, { key: 'wake', name: 'awake', color }] }));
+  if (t.weekdays && !look.line) {
+    const week = t.weekdays.map((value, i) => ({ day: shift('2024-01-01', i), value })), known = week.filter(q => q.value != null);
+    const hi = known.reduce((a, b) => b.value > a.value ? b : a), lo = known.reduce((a, b) => b.value < a.value ? b : a), long = q => dayName(q.day, { weekday: 'long' });
+    charts.push(chart({ title: 'By day of the week', rows: week, series: [{ key: 'value', name: 'Average', color }], fmt: f, axis: look.axis, label: long, tick: q => dayName(q.day, { weekday: 'short' }),
+      note: hi.value === lo.value ? '' : known.filter(q => q.value === lo.value).length > 1 ? `Most on ${long(hi)}` : `Most on ${long(hi)}, least on ${long(lo)}`, goal }));
+  }
+  if (t.months.filter(q => q.count).length > 1) charts.push(chart({ title: 'Month by month', note: t.weekly ? 'Average per week, last 12 months' : 'Monthly average, last 12 months', rows: t.months, kind: look.line ? 'line' : 'bar',
+    series: [{ key: 'value', name: 'Average', color }], fmt: f, axis: look.axis, label: q => dayName(q.day, { month: 'long', year: 'numeric' }), tick: q => dayName(q.day, { month: 'short' }), goal, goalName: key === 'weight' ? 'Target' : 'Goal' }));
+  if (charts.length % 2 === 0) charts.at(-1).classList.add('span');
+  return [...top, h('div', { class: 'tiles four' }, stat(t.weekly ? 'Average a week' : 'Average', f(c.average), days === 'all' ? `Since ${on(t.start)}` : change(c)),
+    stat(`${names[0]} day`, f(t[best[0]].value), on(t[best[0]].day)), stat(`${names[1]} day`, f(t[best[1]].value), on(t[best[1]].day)), fourth), h('div', { class: 'cols' }, charts)];
 }
 
 // ---- settings ----

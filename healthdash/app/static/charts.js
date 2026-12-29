@@ -4,10 +4,10 @@ function niceStep(raw) {
   const p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p;
 }
-function scale(lo, hi, zero) {
+function scale(lo, hi, zero, every) {
   if (zero) lo = 0;
   if (hi - lo < 1e-9) { hi += hi ? Math.abs(hi) * .05 : 1; if (!zero) lo -= Math.abs(lo) * .05; }
-  const step = niceStep((hi - lo) / 4);
+  const step = every || niceStep((hi - lo) / 4);
   lo = Math.floor(lo / step + 1e-9) * step; hi = Math.ceil(hi / step - 1e-9) * step;
   const ticks = [];
   for (let v = lo; v <= hi + step / 2; v += step) ticks.push(+v.toFixed(6));
@@ -15,7 +15,7 @@ function scale(lo, hi, zero) {
 }
 
 // Past three months daily marks get too thin to read, so show the average day of each week.
-export function byWeek(days, keys) {
+export function byWeek(days, keys, sum) {
   const weeks = new Map();
   for (const d of days) {
     const monday = shift(d.day, -((toDate(d.day).getDay() + 6) % 7));
@@ -26,7 +26,7 @@ export function byWeek(days, keys) {
     const row = { day, week: true };
     for (const k of keys) {
       const vals = list.map(x => x[k]).filter(v => v != null);
-      if (vals.length) row[k] = vals.reduce((a, b) => a + b, 0) / vals.length;
+      if (vals.length) row[k] = vals.reduce((a, b) => a + b, 0) / (sum ? 1 : vals.length);
     }
     return row;
   });
@@ -41,15 +41,29 @@ function showTip(x, y, title, rows) {
   tip.style.left = Math.max(8, Math.min(innerWidth - box.width - 8, x + 14)) + 'px';
   tip.style.top = Math.max(8, y - box.height - 14) + 'px';
 }
+// Direction at a glance; the numbers beside it carry the values.
+export function spark(values, color) {
+  const W = 104, H = 40, known = values.filter(v => v != null);
+  const svg = s('svg', { class: 'spark', viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': 'true' });
+  if (known.length < 2) return svg;
+  const lo = Math.min(...known), span = Math.max(...known) - lo || 1;
+  const pts = values.map((v, i) => v == null ? null : [5 + i * (W - 10) / (values.length - 1), H - 6 - (v - lo) / span * (H - 12)]).filter(Boolean);
+  svg.append(s('path', { d: pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(''), fill: 'none', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }),
+    s('circle', { cx: pts.at(-1)[0], cy: pts.at(-1)[1], r: 4, css: { fill: color } }));
+  return svg;
+}
 export const hideTip = () => { $('tip').hidden = true; };
 
-/* rows: [{day, ...}], series: [{key, name, color}], kind: 'bar' | 'line' */
-export function chart({ title, note, rows, series, kind = 'bar', goal, goalName = 'Goal', fmt = v => n(v), axis = fmt, label }) {
+/* rows: [{day, ...}], series: [{key, name, color, as}]
+   kind: 'bar' (stacked), 'line', or 'range' (a bar from the first series to the second, earlier on top).
+   as: draws one series differently: 'line' over bars, or 'dot' for faint single values under a line. */
+export function chart({ title, note, rows, series, kind = 'bar', goal, goalName = 'Goal', fmt = v => n(v), axis = fmt, label, tick, step }) {
+  const bars = kind === 'bar' ? series.filter(q => !q.as) : [], free = kind === 'range' ? [] : series.filter(q => !bars.includes(q));
   const named = r => label ? label(r) : r.week ? `Week of ${dayName(r.day, { day: 'numeric', month: 'short' })}` : dayName(r.day);
-  const total = r => series.reduce((a, q) => a + (r[q.key] || 0), 0);
-  const has = rows.some(r => series.some(q => r[q.key] != null && (kind === 'line' || r[q.key] > 0)));
+  const total = r => bars.reduce((a, q) => a + (r[q.key] || 0), 0);
+  const has = rows.some(r => series.some(q => r[q.key] != null && (kind !== 'bar' || r[q.key] > 0)));
   const plot = h('div', { class: 'chart' });
-  const legend = series.length > 1 && h('div', { class: 'legend' }, series.map(q => h('span', { c: q.color }, h('i'), q.name)));
+  const legend = series.length > 1 && kind !== 'range' && h('div', { class: 'legend' }, series.map(q => h('span', { c: q.color }, h('i', { class: q.as || kind }), q.name)));
   const view = h('div', {}, plot, legend);
   const toggle = h('button', { class: 'btn quiet', 'aria-pressed': 'false', onclick() {
     const on = toggle.getAttribute('aria-pressed') !== 'true';
@@ -70,19 +84,20 @@ export function chart({ title, note, rows, series, kind = 'bar', goal, goalName 
   function draw() {
     const W = plot.clientWidth, H = 190;
     if (!W) return;
-    const values = kind === 'bar' ? rows.map(total) : rows.flatMap(r => series.map(q => r[q.key])).filter(v => v != null);
+    const flip = kind === 'range';
+    const values = [...(bars.length ? rows.map(total) : []), ...rows.flatMap(r => (flip ? series : free).map(q => r[q.key])).filter(v => v != null)];
     if (goal) values.push(goal);
-    const { lo, hi, ticks } = scale(Math.min(...values), Math.max(...values), kind === 'bar');
+    const { lo, hi, ticks } = scale(Math.min(...values), Math.max(...values), kind === 'bar', step);
     const left = Math.max(...ticks.map(t => axis(t).length)) * 7.4 + 12, right = 10, top = 14, bottom = 24;
     const slot = (W - left - right) / rows.length;
-    const X = i => left + slot * (i + .5), Y = v => top + (H - top - bottom) * (1 - (v - lo) / (hi - lo));
+    const X = i => left + slot * (i + .5), Y = v => top + (H - top - bottom) * (flip ? (v - lo) / (hi - lo) : 1 - (v - lo) / (hi - lo));
     const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, height: H, tabindex: 0, role: 'img', 'aria-label': `${title}. Use the arrow keys to read values.` });
     for (const t of ticks) svg.append(
-      s('line', { class: t === lo ? 'base' : 'grid', x1: left, x2: W - right, y1: Y(t), y2: Y(t) }),
+      s('line', { class: t === (flip ? hi : lo) ? 'base' : 'grid', x1: left, x2: W - right, y1: Y(t), y2: Y(t) }),
       s('text', { x: left - 8, y: Y(t) + 4, 'text-anchor': 'end' }, axis(t)));
-    const every = Math.ceil(rows.length / Math.max(2, Math.floor((W - left) / 74)));
-    rows.forEach((r, i) => { if (i % every === 0 && X(i) < W - 26) svg.append(
-      s('text', { x: X(i), y: H - 6, 'text-anchor': 'middle' }, dayName(r.day, { day: 'numeric', month: 'short' }))); });
+    const every = Math.ceil(rows.length / Math.max(2, Math.floor((W - left) / (tick ? 46 : 74))));
+    rows.forEach((r, i) => { if (i % every === 0 && X(i) < W - (tick ? 12 : 26)) svg.append(
+      s('text', { x: X(i), y: H - 6, 'text-anchor': 'middle' }, tick ? tick(r) : dayName(r.day, { day: 'numeric', month: 'short' }))); });
     const cross = s('line', { class: 'cross', y1: top, y2: H - bottom, visibility: 'hidden' });
     if (kind === 'line') svg.append(cross);
     const marks = rows.map(() => []);
@@ -92,7 +107,7 @@ export function chart({ title, note, rows, series, kind = 'bar', goal, goalName 
       const bw = Math.min(24, Math.max(1.5, slot - 2 - slot * .15));
       rows.forEach((r, i) => {
         let base = 0;
-        const parts = series.filter(q => r[q.key] > 0);
+        const parts = bars.filter(q => r[q.key] > 0);
         parts.forEach((q, j) => {
           const y0 = Y(base), y1 = Y(base += r[q.key]), last = j === parts.length - 1;
           const height = Math.max(1, y0 - y1 - (j && y0 - y1 > 4 ? 2 : 0)), y = y1, x = X(i) - bw / 2, rad = last ? Math.min(4, bw / 2, height) : 0;
@@ -101,14 +116,25 @@ export function chart({ title, note, rows, series, kind = 'bar', goal, goalName 
         });
       });
       if (goalLine) svg.append(...goalLine);
-    } else {
-      if (goalLine) svg.append(...goalLine);
-      for (const q of series) {
+    } else if (flip) {
+      const bw = Math.min(24, Math.max(1.5, slot - 2 - slot * .15)), [a, b] = series;
+      rows.forEach((r, i) => {
+        if (r[a.key] == null || r[b.key] == null) return;
+        const m = s('rect', { x: X(i) - bw / 2, y: Y(r[a.key]), width: bw, height: Math.max(1, Y(r[b.key]) - Y(r[a.key])), rx: Math.min(4, bw / 2), css: { fill: a.color } });
+        marks[i].push(m); svg.append(m);
+      });
+    } else if (goalLine) svg.append(...goalLine);
+    if (free.length) {
+      for (const q of free) {
+        if (q.as === 'dot') {
+          rows.forEach((r, i) => { if (r[q.key] != null) svg.append(s('circle', { cx: X(i), cy: Y(r[q.key]), r: 3, opacity: .4, css: { fill: q.color } })); });
+          continue;
+        }
         const pts = rows.map((r, i) => [i, r[q.key]]).filter(p => p[1] != null);
         svg.append(s('path', { class: 'line', d: pts.map(([i, v], k) => `${k ? 'L' : 'M'}${X(i)},${Y(v)}`).join(''), css: { stroke: q.color } }));
         pts.forEach(([i, v], k) => {
           const m = s('circle', { class: 'pt', cx: X(i), cy: Y(v), r: 4.5, css: { fill: q.color } });
-          if (pts.length > 24 && k < pts.length - 1) m.setAttribute('visibility', 'hidden');
+          if ((pts.length > 24 || kind === 'bar') && k < pts.length - 1) m.setAttribute('visibility', 'hidden');
           marks[i].push(m); svg.append(m);
         });
       }
@@ -120,7 +146,7 @@ export function chart({ title, note, rows, series, kind = 'bar', goal, goalName 
       at = i;
       cross.setAttribute('visibility', i < 0 ? 'hidden' : 'visible');
       if (i < 0) return hideTip();
-      if (kind === 'bar') marks.forEach((ms, j) => j !== i && ms.forEach(m => m.classList.add('dim')));
+      if (kind !== 'line') marks.forEach((ms, j) => j !== i && ms.forEach(m => m.tagName !== 'circle' && m.classList.add('dim')));
       marks[i].forEach(m => m.removeAttribute('visibility'));
       cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i));
       const box = svg.getBoundingClientRect(), r = rows[i];
