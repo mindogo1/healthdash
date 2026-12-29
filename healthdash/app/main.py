@@ -1,6 +1,8 @@
 """Start both web servers and the background sync."""
 import logging
 import os
+import signal
+import sys
 import threading
 import time
 
@@ -37,6 +39,7 @@ def main():
             clock.set_zone(hass.core_config()["time_zone"])
         except Exception as err:
             log.warning("Could not read the time zone from Home Assistant (%s); using UTC", err)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # how Docker and Home Assistant stop the app
     db.migrate()
     opts = web.options()
     log.info("HealthDash %s, database %s, time zone %s", web.VERSION, db.DB_PATH, clock.TZ)

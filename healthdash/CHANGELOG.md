@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1
+
+- Stops cleanly during updates; Home Assistant logged a warning before
+
 ## 2.1.0
 
 - New app for Android and iPhone that works without a connection. Log, edit and delete offline; it syncs both ways as
