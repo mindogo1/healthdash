@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import random
@@ -481,18 +482,58 @@ def test_form_post_from_another_site_is_refused(api):
     assert web.ui_app().test_client().post("/api/hevy/sync").status_code == 403
 
 
-def test_phone_endpoint(user, api):
-    hook = web.hook_app().test_client()
-    good = f"/hook/{user['token']}"
-    data = {"timezone": "UTC", "weight": [{"kilograms": 80, "time": "2026-03-20T08:00:00Z"}]}
-    assert hook.post("/hook/wrong", json=data).status_code == 404
-    assert hook.post("/hook/ž", json=data).status_code == 404
-    assert hook.post(good, json={**data, "test": True}).get_json()["test"] is True
-    assert "weight" not in day(user["id"], "2026-03-20")  # test data is invented
-    assert hook.post(good, json=data).get_json()["stored"] == {"weight": 1}
-    assert hook.get("/api/me").status_code == 401
-    api.post("/api/phone/token", json={})
-    assert hook.post(good, json=data).status_code == 404
+def test_health_from_the_phone(phone):
+    """The sample is what the app sends: its own test (HealthReaderTest) makes sure of that."""
+    with open(os.path.join(os.path.dirname(__file__), "health_connect.json"), encoding="utf-8") as f:
+        sample = json.load(f)
+    types = {k: len(v) for k, v in sample.items() if isinstance(v, list)}
+    for _ in range(2):  # it sends the last week again every time
+        out = phone("POST", "health", sample).get_json()
+        assert out == {"stored": types, "skipped": 0} and len(types) == 18
+    before, now = (phone("GET", f"day?date=2026-03-{d}").get_json() for d in (19, 20))
+    assert (before["summary"]["steps"], now["summary"]["steps"]) == (8000, 1234)
+    assert (now["last"]["weight"]["value"], now["summary"]["sleep_h"], now["summary"]["water_ml"]) == (80.5, 8, 250)
+    assert [f["name"] for f in now["food"]] == ["Porridge"]
+    run, = now["activities"]
+    assert (run["type"], run["distance_m"], run["steps"], run["avg_hr"]) == ("run", 5000, 5200, 150)
+    phone("POST", "health", {"deleted": [{"id": run_id["metadata"]["id"]} for run_id in sample["exercise"]]})
+    assert phone("GET", "day?date=2026-03-20").get_json()["activities"] == []
+    assert phone.port.post("/api/health", json=sample).status_code == 401
+    assert phone.port.post("/hook/anything", json=sample).status_code == 404
+
+
+def test_address_follows_the_port_set_in_home_assistant(phone, monkeypatch):
+    def base():
+        return phone.ann.get("/api/me").get_json()["phone"]["base"]
+    phone.ann.put("/api/settings", json={"lan_url": base()})  # pressing Update without a change fixes nothing
+    monkeypatch.setattr(web, "phone_port", lambda: 9123)
+    assert base() == "http://localhost:9123"
+    paired = phone.ann.post("/api/phones").get_json()
+    assert paired["base"] == "http://localhost:9123" and "9123" in paired["link"]
+    for entered, shown in (("http://10.0.0.5:8098", "http://10.0.0.5:9123"), ("http://[fd00::5]:8098", "http://[fd00::5]:9123"),
+                           ("http://10.0.0.5:7000", "http://10.0.0.5:7000"), ("https://health.example.com", "https://health.example.com")):
+        phone.ann.put("/api/settings", json={"lan_url": entered})
+        assert base() == shown
+    assert phone.ann.put("/api/settings", json={"lan_url": "http://x:99999"}).status_code == 400
+    monkeypatch.setattr(web, "phone_port", lambda: None)
+    assert "8098/tcp" in phone.ann.post("/api/phones").get_json()["error"]
+
+
+def test_port_is_read_from_the_supervisor(monkeypatch):
+    asked = []
+
+    def supervisor(req, timeout):
+        asked.append(req.full_url)
+        if "/addons/" in req.full_url:
+            raise OSError("gone")
+        return io.BytesIO(json.dumps({"data": {"network": {"8098/tcp": 9123, "8099/tcp": None}}}).encode())
+    monkeypatch.setattr(hass.urllib.request, "urlopen", supervisor)
+    monkeypatch.setattr(hass, "_ports", None)
+    assert [hass.published_port(p) for p in (8098, 8098, 8099)] == [9123, 9123, None]
+    assert len(asked) == 2  # both names once, then remembered
+    monkeypatch.setattr(hass, "_ports", None)
+    monkeypatch.setattr(hass.urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    assert hass.published_port(8098) == 8098
 
 
 # ---- Home Assistant sensors ----
@@ -768,7 +809,7 @@ def test_phone_port_gives_nothing_without_pairing(phone, user):
 
 
 def test_phone_cannot_take_over_the_account(phone):
-    for method, path in (("PUT", "password"), ("POST", "people"), ("DELETE", "people/2"), ("POST", "phones"), ("POST", "phone/token")):
+    for method, path in (("PUT", "password"), ("POST", "people"), ("DELETE", "people/2"), ("POST", "phones")):
         assert phone(method, path, json={"name": "x", "password": "long enough"}).status_code == 403
     assert phone("GET", "me").get_json()["people"] is None
 

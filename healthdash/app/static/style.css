@@ -190,7 +190,7 @@ label.f, .f { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; fo
 .f input, .f select, .f textarea, input.in, select.in { width: 100%; border: 1px solid var(--axis); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 9px 11px; min-height: 42px; font-size: 16px; font-weight: 400; }
 .f textarea { min-height: 72px; resize: vertical; }
 .err { color: var(--danger); font-size: 14px; }
-.actions { display: flex; gap: 10px; justify-content: flex-end; align-items: center; margin-top: 4px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-end; align-items: center; margin-top: 4px; }
 .daypick { display: flex; gap: 6px; }
 .daypick button { flex: 1; min-height: 40px; border: 1px solid var(--line); background: none; border-radius: 10px; }
 .daypick button[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }

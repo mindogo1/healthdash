@@ -9,7 +9,10 @@ The same pages as in the browser, plus an offline mode:
 - If something was changed in two places, the newest change is kept. An entry deleted in HealthDash stays deleted.
 - Goals, new habits and other settings need a connection.
 
-It needs HealthDash 2.1.0 or newer.
+On Android it can also read Health Connect, where Samsung Health and other apps share their data: turn it on in the app
+under Settings. It only reads, only while the app is open, and sends the data only to your own HealthDash.
+
+It needs HealthDash 2.2.0 or newer.
 
 ## Connect it
 
@@ -17,7 +20,7 @@ It needs HealthDash 2.1.0 or newer.
 2. Scan the code with the phone's camera and tap **Open in the HealthDash app**. Or open the app and enter the address
    and code.
 
-The phone has to reach port 8098 of the machine that runs HealthDash: on your home network, or from anywhere through a
+The phone has to reach port 8098 (or the one you set) of the machine that runs HealthDash: on your home network, or from anywhere through a
 VPN such as Tailscale. Do not forward the port on your router, because the connection is plain HTTP.
 
 Lost the phone? Disconnect it in the same place in Settings.
@@ -25,7 +28,7 @@ Lost the phone? Disconnect it in the same place in Settings.
 ## Install it
 
 **Android**: on the phone, download
-[healthdash.apk](https://github.com/mindogo1/healthdash/raw/main/companion/healthdash.apk) (version 1.0.0), open it and
+[healthdash.apk](https://github.com/mindogo1/healthdash/raw/main/companion/healthdash.apk) (version 1.1.0), open it and
 allow installing from that source. Builds of the newest code are under Actions → Companion app → a run → Artifacts
 (sign in to download), but those are signed with another key.
 
@@ -58,5 +61,5 @@ npm run sync
 cd android && ./gradlew assembleRelease
 ```
 
-`src/offline.js` is the sync, `src/native.js` the phone's side, `src/main.js` what the app adds to the pages from
+`src/offline.js` is the sync, `src/health.js` and `HealthReader.kt` read Health Connect, `src/native.js` the phone's side, `src/main.js` what the app adds to the pages from
 `healthdash/app/static`. Raise the version in `package.json`.

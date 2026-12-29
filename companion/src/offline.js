@@ -22,7 +22,7 @@ const weekday = day => { const [y, m, d] = day.split('-').map(Number); return (n
 const num = v => v == null || v === '' ? null : Number(v);
 const fail = (message, more) => Object.assign(new Error(message), more);
 const copy = x => JSON.parse(JSON.stringify(x));
-class Unreachable extends Error {}
+class Unreachable extends Error { unreachable = true; }
 
 export function address(text) {
   let url = text.trim().replace(/\/+$/, '');
@@ -39,7 +39,7 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.t
 
 /* http(url, {method, headers, data}) -> {status, headers, data}; rejects without a connection
    store: durable get/set of strings (async); cache: disposable get/set/keys/remove (sync) */
-export function connect({ http, store, cache, onChange = () => {}, patience = 1500, clock = () => new Date(), uuid = newId }) {
+export function connect({ http, store, cache, onChange = () => {}, patience = 1500, clock = () => new Date(), uuid = newId, health = async () => {} }) {
   let link = null, queue = [], sent = [], offlineUntil = 0, online = null, rejected = false, lastSync = null, skipped = 0, late = false;
   let turn = Promise.resolve(), saving = Promise.resolve();
 
@@ -84,7 +84,10 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
 
   /* Sends what is waiting, oldest first, then fetches the current data. Resolves to true if the copy changed.
      force: also when the last attempt has only just failed. */
-  function sync(force = true) { return turn = turn.catch(() => {}).then(async () => { if (force) offlineUntil = 0; await send(); return pull(); }); }
+  function sync(force = true) { return turn = turn.catch(() => {}).then(async () => { if (force) offlineUntil = 0; await send();
+    // What the phone measured goes up before the pull, so that the pull already includes it.
+    if (reachable()) await health(data => request('health', 'POST', data)).catch(() => {});
+    return pull(); }); }
   const push = () => turn = turn.catch(() => {}).then(send);
   const reachable = () => link && !rejected && clock().getTime() >= offlineUntil;
 
@@ -290,6 +293,20 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
     await sync();
   }
 
+  /* The same HealthDash at another address, such as after its port was changed. Keeps everything. */
+  async function move(server) {
+    server = address(server);
+    let me;
+    try { me = await call(server, 'me', 'GET', undefined, { Authorization: `Bearer ${link.token}` }); }
+    catch (e) { throw e.status === 401 ? fail('That HealthDash does not know this phone. Disconnect the phone and connect it again.')
+      : e instanceof Unreachable ? fail(`HealthDash does not answer at ${server}. Check the address and that this phone is on the same network.`) : e; }
+    if (me.id !== link.person.id) throw fail('That HealthDash belongs to someone else.');
+    link = { ...link, server };
+    await store.set('link', JSON.stringify(link));
+    rejected = false; online = true; changed();
+    await sync();
+  }
+
   async function unpair() {
     if (link && !rejected) await request('unpair', 'POST').catch(() => {});
     link = null; queue = []; sent = []; lastSync = null; skipped = 0; rejected = false; online = null;
@@ -302,7 +319,7 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
 
   const seenSkipped = () => { skipped = 0; };
 
-  return { load, api, sync, pair, unpair, discard, seenSkipped, status };
+  return { load, api, sync, pair, move, unpair, discard, seenSkipped, status };
 }
 
 // ---- showing what is still waiting ----

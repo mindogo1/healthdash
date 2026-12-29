@@ -1,0 +1,165 @@
+{
+ "respiratory_rate": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid3"
+  },
+  "rate": 14,
+  "time": "2026-03-20T07:03:00+02:00"
+ }],
+ "distance": [{
+  "start_time": "2026-03-19T00:00:00+02:00",
+  "end_time": "2026-03-20T00:00:00+02:00",
+  "meters": 6000
+ }],
+ "active_calories": [{
+  "start_time": "2026-03-19T00:00:00+02:00",
+  "end_time": "2026-03-20T00:00:00+02:00",
+  "calories": 400
+ }],
+ "total_calories": [{
+  "start_time": "2026-03-19T00:00:00+02:00",
+  "end_time": "2026-03-20T00:00:00+02:00",
+  "calories": 2300
+ }],
+ "timezone": "Europe/Vilnius",
+ "vo2_max": [{
+  "ml_per_kg_per_min": 47,
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid7"
+  },
+  "time": "2026-03-20T07:07:00+02:00"
+ }],
+ "heart_rate": [{
+  "avg": 70,
+  "min": 60,
+  "max": 90,
+  "time": "2026-03-20T10:00:00+02:00",
+  "bpm": 70
+ }],
+ "weight": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid4"
+  },
+  "kilograms": 80.5,
+  "time": "2026-03-20T07:04:00+02:00"
+ }],
+ "exercise": [{
+  "duration_seconds": 1800,
+  "start_time": "2026-03-20T08:00:00+02:00",
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid10"
+  },
+  "max_heart_rate_bpm": 171,
+  "distance_meters": 5000,
+  "avg_heart_rate_bpm": 150,
+  "type": 56,
+  "steps": 5200
+ }],
+ "skin_temperature": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid8"
+  },
+  "delta_celsius": 0.30000000000000004,
+  "time": "2026-03-20T02:00:00+02:00"
+ }],
+ "steps": [
+  {
+   "start_time": "2026-03-19T00:00:00+02:00",
+   "count": 8000,
+   "end_time": "2026-03-20T00:00:00+02:00"
+  },
+  {
+   "start_time": "2026-03-20T00:00:00+02:00",
+   "count": 1234,
+   "end_time": "2026-03-21T00:00:00+02:00"
+  }
+ ],
+ "resting_heart_rate": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid0"
+  },
+  "time": "2026-03-20T07:00:00+02:00",
+  "bpm": 52
+ }],
+ "sleep": [{
+  "duration_seconds": 28800,
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid9"
+  },
+  "session_end_time": "2026-03-20T07:00:00+02:00",
+  "stages": [
+   {
+    "duration_seconds": 14400,
+    "stage": 4
+   },
+   {
+    "duration_seconds": 7200,
+    "stage": 5
+   },
+   {
+    "duration_seconds": 7200,
+    "stage": 6
+   }
+  ]
+ }],
+ "oxygen_saturation": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid2"
+  },
+  "percentage": 97,
+  "time": "2026-03-20T07:02:00+02:00"
+ }],
+ "nutrition": [{
+  "fat_grams": 7,
+  "start_time": "2026-03-20T09:30:00+02:00",
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid12"
+  },
+  "meal_type": "breakfast",
+  "protein_grams": 12,
+  "name": "Porridge",
+  "carbs_grams": 60,
+  "calories": 350
+ }],
+ "hydration": [{
+  "start_time": "2026-03-20T09:00:00+02:00",
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid11"
+  },
+  "liters": 0.25
+ }],
+ "lean_body_mass": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid6"
+  },
+  "kilograms": 66,
+  "time": "2026-03-20T07:06:00+02:00"
+ }],
+ "body_fat": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid5"
+  },
+  "percentage": 18,
+  "time": "2026-03-20T07:05:00+02:00"
+ }],
+ "heart_rate_variability": [{
+  "metadata": {
+   "data_origin": "androidx.health.connect.test",
+   "id": "testHCid1"
+  },
+  "time": "2026-03-20T07:01:00+02:00",
+  "rmssd_millis": 45.5
+ }]
+}

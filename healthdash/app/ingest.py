@@ -1,7 +1,6 @@
-"""Health Connect payloads from the HC Webhook Android app (this is how Samsung Health arrives).
+"""Health data that the companion app read from Android's Health Connect (this is how Samsung Health arrives).
 
-Format: https://github.com/mcnaveen/health-connect-webhook/blob/main/docs/webhook.md
-Payloads overlap and repeat, so every write is an upsert.
+What the app sends overlaps and repeats, so every write is an upsert.
 """
 import logging
 import time
@@ -24,10 +23,6 @@ READINGS = {
 }
 STAGES = {"1": "awake_s", "7": "awake_s", "3": "awake_s", "2": "light_s", "4": "light_s",
           "5": "deep_s", "6": "rem_s"}
-# What the setup link asks the phone to send. Cycle and sexual health data is never requested.
-LINK_TYPES = ("STEPS,SLEEP,HEART_RATE,HEART_RATE_VARIABILITY,DISTANCE,ACTIVE_CALORIES,TOTAL_CALORIES,"
-              "WEIGHT,OXYGEN_SATURATION,SKIN_TEMPERATURE,RESPIRATORY_RATE,RESTING_HEART_RATE,EXERCISE,"
-              "HYDRATION,NUTRITION,BODY_FAT,LEAN_BODY_MASS,VO2_MAX")
 
 UPSERT = ("INSERT INTO samples (user_id,type,key,ext_id,origin,ts,day,value,lo,hi) VALUES (?,?,?,?,?,?,?,?,?,?) "
           "ON CONFLICT(user_id,type,key) DO UPDATE SET ts=excluded.ts, day=excluded.day, value=excluded.value, "

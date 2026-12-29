@@ -34,12 +34,14 @@ jobs:
             echo "$KEY" | base64 -d > "$RUNNER_TEMP/key.jks"
             export HEALTHDASH_KEYSTORE="$RUNNER_TEMP/key.jks"
           fi
-          cd android && ./gradlew --no-daemon assembleRelease
+          cd android && ./gradlew --no-daemon testDebugUnitTest assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/healthdash.apk"
       - uses: actions/upload-artifact@v4
         with: { name: healthdash-android, path: "${{ runner.temp }}/healthdash.apk" }
 
+  # Only when started by hand: GitHub often has no free Mac with Xcode 27, and the run then counts as failed.
   iphone:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: xcode-27
     timeout-minutes: 45
     steps:

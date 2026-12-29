@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0
+
+- Samsung Health without another app: the HealthDash app for Android (1.1.0) reads Health Connect itself. Turn it on in
+  the app under Settings. HC Webhook is no longer needed and no longer supported
+- The address for phones uses the port you set in Home Assistant, instead of always 8098
+- Connecting a phone is now at the top of Settings
+
 ## 2.1.1
 
 - Stops cleanly during updates; Home Assistant logged a warning before

@@ -27,30 +27,24 @@ calories, and carbs take the rest. **Use as my daily goals** saves the result.
 
 ## Samsung Health
 
-Samsung has no web service that a server can read. The data takes this route instead:
+Samsung has no web service that a server can read. The HealthDash app on your Android phone brings the data instead:
 
-Galaxy Watch → Samsung Health → Health Connect (part of Android) → HC Webhook app → HealthDash
+Galaxy Watch → Samsung Health → Health Connect (part of Android) → HealthDash app → HealthDash
 
-1. In Samsung Health: Settings → Health Connect, and allow all data.
-2. Install HC Webhook, an open-source app by another developer, and grant its Health Connect permissions, including
-   background access. It is paid in the Play Store and free as an APK from its
-   [GitHub releases](https://github.com/mcnaveen/health-connect-webhook/releases), with the same sync features.
-   Android asks you to allow installing from your browser. The developer calls the GitHub version a beta; it does
-   not update itself unless you add it to [Obtainium](https://github.com/ImranR98/Obtainium).
-3. In HealthDash open Settings. In HC Webhook choose Webhooks → Scan QR code and scan the code.
-4. Choose an interval such as 30 minutes, save, and tap Sync Now.
-5. In Android's settings, exclude HC Webhook from battery optimisation, or syncs will be late.
+1. Connect the app under Settings → Phone app.
+2. In Samsung Health: Settings → Health Connect, and allow all data.
+3. In the HealthDash app: Settings → Health Connect → Turn on, and allow all data.
 
 Good to know:
 
-- The phone looks back 48 hours. If it cannot reach Home Assistant for longer than that, use a manual sync with
-  a date range in HC Webhook to fill the gap. The same works for importing older data.
+- The first time it reads the last 30 days, which is as far back as Android allows. After that it sends what is new
+  whenever the app is open. It does not read while the app is closed; the next time you open it, it catches up.
 - The address works on your home network. To sync away from home, use Tailscale on the phone and enter Home
-  Assistant's Tailscale address (with `:8098`) in Settings.
-- The connection is plain HTTP and the address contains a secret token. Do not forward port 8098 on your router.
-  Through the port, only phones you connected under Settings → Phone app can read anything.
-- The Test button in HC Webhook sends invented data. HealthDash confirms it and does not store it.
-- Cycle and sexual health data is never requested and is ignored if sent.
+  Assistant's Tailscale address, with the port, in the app: tap your initial, then Change address.
+- If you change the port in Home Assistant, new codes use it. In a phone that is already connected, use Change address.
+- The connection is plain HTTP. Do not forward the port on your router. Through it, only phones you connected can read
+  or add anything.
+- Cycle and sexual health data is never read.
 
 ## Hevy
 

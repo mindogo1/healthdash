@@ -409,19 +409,12 @@ async function settings() {
 
   const ps = phone.status;
   const total = ps && Object.values(ps.counts).reduce((a, b) => a + b, 0);
-  const phoneCard = card('Samsung Health', state(ps ? Date.now() / 1000 - ps.at < 2 * 86400 : phone.test_at ? null : null, ps ? `Received ${ago(ps.at)}` : phone.test_at ? 'Test received, no data yet' : 'No data yet'),
-    h('div', { class: 'stack' },
-      ps && h('p', { class: 'muted small' }, `Last delivery: ${n(total)} records${ps.skipped ? `, ${n(ps.skipped)} not understood` : ''}.`),
-      h('p', { class: 'muted' }, 'Samsung has no web service to read from, so your phone sends the data through Android’s Health Connect.'),
-      h('ol', { class: 'how' }, h('li', {}, 'In Samsung Health, open Settings, then Health Connect, and allow all data.'),
-        h('li', {}, 'Install the open-source app HC Webhook and grant its permissions. It is free as an APK from GitHub (mcnaveen/health-connect-webhook, under Releases) and paid in the Play Store.'),
-        h('li', {}, 'In its Webhooks screen, choose Scan QR code and scan this:')),
-      local(phone.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. Enter this computer’s network address below, for example http://192.168.1.20:8098, and then scan.'),
-      h('img', { class: 'qr', src: `api/phone/qr.svg?${Date.now()}`, alt: 'QR code with the webhook address', width: 250, height: 250 }),
-      h('div', { class: 'f' }, 'Or enter this address', h('code', {}, phone.url)),
-      h('p', { class: 'muted small' }, 'Treat the code and the address like a password: whoever has them can add data to your profile.'),
-      F.form({ parts: [{ key: 'lan_url', label: 'Address of this server as the phone sees it', value: phone.base }], button: 'Update address', save: put('Address updated. Scan the code again.'),
-        extra: h('button', { class: 'btn', type: 'button', onclick: async () => { if (confirm('Create a new address? The phone stops syncing until you scan the new code.')) { await act('phone/token', 'POST'); } } }, 'New address') })));
+  const phoneCard = card('Samsung Health', state(ps ? Date.now() / 1000 - ps.at < 2 * 86400 : null, ps ? `Received ${ago(ps.at)}` : 'No data yet'),
+    h('div', { class: 'stack' }, ps && h('p', { class: 'muted small' }, `Last delivery: ${n(total)} ${total === 1 ? 'record' : 'records'}${ps.skipped ? `, ${n(ps.skipped)} not understood` : ''}.`),
+    h('p', { class: 'muted' }, 'The HealthDash app reads your steps, sleep, heart rate and workouts from Health Connect, a part of Android that Samsung Health shares its data with.'),
+    h('ol', { class: 'how' }, h('li', {}, 'Connect your Android phone under Phone app.'),
+      h('li', {}, 'On the phone, open Samsung Health, then Settings, Health Connect, and allow all data.'),
+      h('li', {}, 'In the HealthDash app, open Settings and turn on Health Connect.'))));
 
   let hassCard = null;
   if (hass.available) {
@@ -459,22 +452,23 @@ async function settings() {
   const phones = card('Phone app', h('button', { class: 'btn quiet', onclick: () => connectPhone().catch(e => toast(e.message)) }, 'Connect a phone'),
     h('p', { class: 'muted' }, 'The HealthDash app for Android and iPhone works without a connection and syncs when it can reach this server.'),
     h('div', { class: 'pad' }, ctx.phones.map(p => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, p.device), h('div', { class: 'muted small' }, `Last synced ${ago(p.seen)}`)),
-      h('button', { class: 'btn quiet danger', 'aria-label': `Disconnect ${p.device}`, onclick: () => confirm(`Disconnect ${p.device}? Entries it has not sent yet stay on that phone.`) && act(`phones/${p.id}`, 'DELETE') }, 'Disconnect')))));
-  if (platform.api) return [head('Settings'), h('div', { class: 'cols' }, h('div', { class: 'stack' }, goalCard, trackCard), h('div', { class: 'stack' }, hevyCard,
+      h('button', { class: 'btn quiet danger', 'aria-label': `Disconnect ${p.device}`, onclick: () => confirm(`Disconnect ${p.device}? Entries it has not sent yet stay on that phone.`) && act(`phones/${p.id}`, 'DELETE') }, 'Disconnect')))),
+    F.form({ parts: [{ key: 'lan_url', label: 'Address of this server as the phone sees it', value: phone.base }], button: 'Update address', save: put('Address updated') }));
+  if (platform.api) return [head('Settings'), h('div', { class: 'cols' }, h('div', { class: 'stack' }, platform.health(), goalCard, trackCard), h('div', { class: 'stack' }, hevyCard,
     h('p', { class: 'muted small' }, 'Changing settings needs a connection. People, passwords and connections are managed in HealthDash in a browser.')))];
 
   return [head('Settings', h('span', { class: 'muted small' }, `${ctx.name}, version ${ctx.version}`)),
     h('div', { class: 'cols' },
-      h('div', { class: 'stack' }, phoneCard, hevyCard),
+      h('div', { class: 'stack' }, phones, phoneCard, hevyCard),
       h('div', { class: 'stack' },
-        goalCard, trackCard, account, people, phones, hassCard))];
+        goalCard, trackCard, account, people, hassCard))];
 }
 
 async function connectPhone() {
   const p = await api('phones', 'POST');
   F.open('Connect a phone', h('div', { class: 'stack pad' },
     h('ol', { class: 'how' }, h('li', {}, 'Install the HealthDash app on the phone.'), h('li', {}, 'Scan this with the phone’s camera and tap Open in the app. Or open the app yourself and enter the address and code.')),
-    local(p.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. First correct the address under Samsung Health in Settings.'),
+    local(p.base) && h('p', { class: 'err' }, 'The phone cannot reach “localhost”. Close this and first correct the address in the Phone app card.'),
     h('img', { class: 'qr', src: `api/phones/qr.svg?code=${p.code}`, alt: 'QR code that connects the app', width: 250, height: 250 }),
     h('div', { class: 'f' }, 'Address', h('code', {}, p.base)), h('div', { class: 'f' }, 'Code', h('code', { class: 'big' }, p.code)),
     h('p', { class: 'muted small' }, `The code works once, for ${p.minutes} minutes.`),

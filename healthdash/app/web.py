@@ -1,10 +1,8 @@
 """HTTP. Two apps: the dashboard, and a port for phones: health data in, and the companion app."""
-import hmac
 import io
 import json
 import os
 import re
-import secrets
 import threading
 import time
 import uuid
@@ -125,7 +123,6 @@ def harden(app):
 
 def hook_app():
     app = Flask("hook", static_folder=None)
-    app.config["MAX_CONTENT_LENGTH"] = 48 * 1024 * 1024
     harden(app)
 
     @app.get("/ping")
@@ -141,20 +138,6 @@ def hook_app():
     @app.get("/pair.js")
     def pair_script():
         return send_from_directory(STATIC, "pair.js")
-
-    @app.post("/hook/<token>")
-    def hook(token):
-        with db.ro() as con:
-            users = con.execute("SELECT id,token FROM users").fetchall()
-        uid = next((u["id"] for u in users if hmac.compare_digest(u["token"].encode(), token.encode())), None)
-        if uid is None:
-            abort(404)
-        payload = body()
-        if payload.get("test"):  # the app's Test button sends invented health data
-            with db.tx() as con:
-                db.set_setting(con, uid, "hc_test_at", time.time())
-            return jsonify(status="ok", test=True, note="Connection works. Test data is not stored.")
-        return jsonify(status="ok", **ingest.ingest(uid, payload))
 
     # Paired phones get the same API as the dashboard, but nothing here signs anybody in.
     app.wsgi_app = ApiOnly(app.wsgi_app, ui_app(phones_only=True).wsgi_app)
@@ -175,7 +158,7 @@ class ApiOnly:
 
 def ui_app(phones_only=False):
     app = Flask("healthdash", static_folder=None)
-    app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
+    app.config["MAX_CONTENT_LENGTH"] = (48 if phones_only else 1) * 1024 * 1024  # a month of health data
     harden(app)
 
     def ha_login():
@@ -218,7 +201,7 @@ def ui_app(phones_only=False):
             return jsonify(error="Please sign in.", setup=first and not phones_only), 401
         g.uid = g.user["id"]
         # A lost phone must not be able to take over the account.
-        if g.phone and request.path.startswith(("/api/password", "/api/people", "/api/phones", "/api/phone/")):
+        if g.phone and request.path.startswith(("/api/password", "/api/people", "/api/phones")):
             abort(403, "Do this in HealthDash in a browser.")
         # A page left open while somebody else signed in must not write into their data.
         page = request.headers.get("X-Person")
@@ -258,6 +241,9 @@ def ui_app(phones_only=False):
 
     @app.post("/api/phones")
     def pairing_code():
+        if phone_port() is None:
+            raise Bad("The port for phones is closed. In Home Assistant open Settings, Apps, HealthDash, "
+                      "Configuration, and enter a port for 8098/tcp under Network.")
         code = accounts.new_code(g.uid)
         with db.ro() as con:
             base = lan_url(con)
@@ -288,6 +274,11 @@ def ui_app(phones_only=False):
             user = con.execute("SELECT id,name FROM users WHERE id=?", (uid,)).fetchone() or abort(404)
             token = accounts.start_session(con, uid, device=text(data, "device", "Device", 60) or "Phone")
         return jsonify(id=user["id"], name=user["name"], token=token)
+
+    @app.post("/api/health")
+    def health():
+        """What the companion app read from Health Connect."""
+        return jsonify(ingest.ingest(g.uid, body()))
 
     @app.post("/api/unpair")
     def unpair_self():
@@ -354,15 +345,21 @@ def ui_app(phones_only=False):
     def lan_url(con):
         url = db.get_setting(con, g.uid, "lan_url")
         if url:
+            # Entered before the port was changed in Home Assistant.
+            parts = urlsplit(url)
+            if parts.scheme == "http" and parts.port == HOOK_PORT and phone_port() not in (None, HOOK_PORT):
+                url = f"http://{parts.netloc.rpartition(':')[0]}:{phone_port()}{parts.path}"
             return url
+        return own_url()
+
+    def own_url():
         host = hass_host() if accounts.HA_APP else urlsplit(f"//{request.host}").hostname
-        return f"http://{f'[{host}]' if ':' in host else host}:{HOOK_PORT}"
+        return f"http://{f'[{host}]' if ':' in host else host}:{phone_port() or HOOK_PORT}"
 
     @app.get("/api/me")
     def me():
         with db.ro() as con:
             get = lambda k, d=None: db.get_setting(con, g.uid, k, d)
-            url = f"{lan_url(con)}/hook/{g.user['token']}"
             people = [{"id": u["id"], "name": u["name"], "login": u["login"], "ha": not u["ha_id"].startswith("local:")}
                       for u in con.execute("SELECT * FROM users WHERE id!=? ORDER BY name COLLATE NOCASE", (g.uid,))]
             return jsonify(
@@ -374,7 +371,7 @@ def ui_app(phones_only=False):
                 goals=get("goals"), modules=get("modules"),
                 types=activities.TYPES, auto=stats.AUTO, meals=MEALS,
                 hevy={"connected": bool(get("hevy_key")), "status": get("hevy_status")},
-                phone={"url": url, "base": lan_url(con), "status": get("hc_status"), "test_at": get("hc_test_at")},
+                phone={"base": lan_url(con), "status": get("hc_status")},
                 hass={"available": hass.available(), "map": get("ha_map"), "status": get("ha_status"),
                       "weight_tolerance": get("weight_tolerance"),
                       "metrics": {k: v[0] for k, v in hass.METRICS.items()}})
@@ -403,7 +400,12 @@ def ui_app(phones_only=False):
                 parts = urlsplit(url)
                 if url and (parts.scheme not in ("http", "https") or not parts.hostname):
                     raise Bad("The address must start with http:// or https://")
-                db.set_setting(con, g.uid, "lan_url", url)
+                try:
+                    parts.port
+                except ValueError:
+                    raise Bad("The port in that address is not valid.") from None
+                # The address found by itself is not fixed, so that it follows a later change of the port.
+                db.set_setting(con, g.uid, "lan_url", "" if url == own_url() else url)
             if "ha_map" in data:
                 db.set_setting(con, g.uid, "ha_map", {
                     k: str(v) for k, v in data["ha_map"].items()
@@ -810,23 +812,10 @@ def ui_app(phones_only=False):
         except (OSError, ValueError, KeyError):
             raise Bad("Home Assistant did not answer. Try again in a minute.") from None
 
-    @app.get("/api/phone/qr.svg")
-    def qr():
-        with db.ro() as con:
-            url = f"{lan_url(con)}/hook/{g.user['token']}"
-        return qr_image(f"hcwebhook://add?v=1&name=HealthDash&url={quote(url, safe='')}"
-                        f"&types={quote(ingest.LINK_TYPES, safe='')}")
-
     def qr_image(link):
         out = io.BytesIO()
         segno.make(link, error="l").save(out, kind="svg", scale=5, border=4, dark="#000", light="#fff", xmldecl=False)
         return app.response_class(out.getvalue(), mimetype="image/svg+xml")
-
-    @app.post("/api/phone/token")
-    def new_token():
-        with db.tx() as con:
-            con.execute("UPDATE users SET token=? WHERE id=?", (secrets.token_urlsafe(24), g.uid))
-        return jsonify(ok=True)
 
     return app
 
@@ -843,6 +832,11 @@ def hass_host():
         except (OSError, ValueError):
             pass
     return _host or "homeassistant.local"
+
+
+def phone_port():
+    """The port phones reach us on. In Home Assistant that is what is entered for 8098/tcp; None: it is closed."""
+    return hass.published_port(HOOK_PORT) if accounts.HA_APP else HOOK_PORT
 
 
 def options():

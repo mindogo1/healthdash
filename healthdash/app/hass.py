@@ -32,6 +32,26 @@ def _api(path):
         return json.load(res)
 
 
+_ports = None
+
+
+def published_port(inner):
+    """The port of the machine that leads to our own port. Changing it restarts us, so asking once is enough."""
+    global _ports
+    if _ports is None:
+        for name in ("addons", "apps"):  # apps were called add-ons
+            req = urllib.request.Request(f"http://supervisor/{name}/self/info", headers={"Authorization": f"Bearer {TOKEN}"})
+            try:
+                with urllib.request.urlopen(req, timeout=10) as res:
+                    _ports = json.load(res)["data"]["network"] or {}
+                break
+            except (OSError, ValueError, KeyError, TypeError) as err:
+                log.warning("Could not read our port from Home Assistant: %s", err)
+        else:
+            return inner
+    return _ports.get(f"{inner}/tcp")
+
+
 def available():
     return bool(TOKEN) and BASE.startswith("http")
 

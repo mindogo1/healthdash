@@ -1,5 +1,5 @@
 // The phone's side: network, storage and app events, through Capacitor.
-import { Capacitor, CapacitorHttp } from '@capacitor/core';
+import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Network } from '@capacitor/network';
 import { Preferences } from '@capacitor/preferences';
@@ -22,6 +22,8 @@ export const cache = {
   remove: key => localStorage.removeItem(`copy:${key}`),
   keys: () => Object.keys(localStorage).filter(k => k.startsWith('copy:')).map(k => k.slice(5)),
 };
+
+export const healthConnect = Capacitor.getPlatform() === 'android' ? registerPlugin('Health') : null;
 
 export const deviceName = { android: 'Android phone', ios: 'iPhone' }[Capacitor.getPlatform()] || 'Browser';
 

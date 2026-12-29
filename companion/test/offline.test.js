@@ -220,6 +220,28 @@ test('away from home nothing waits for the server to not answer', async () => {
   assert.deepEqual([waiting(p), p.calls.length], [0, 1]);
 });
 
+test('moving to another address keeps what is waiting', async () => {
+  const p = await phone(() => ({ id: 5 }));
+  p.net = 'down';
+  await p.app.api('water', 'POST', { ml: 250 });
+  await assert.rejects(p.app.move('10.0.0.2:9123'), /does not answer at http:\/\/10.0.0.2:9123/);
+  assert.equal(p.app.status().server, 'http://10.0.0.2:8098');
+  p.net = 'up'; p.answer = c => c.path === 'me' ? { id: 9 } : { id: 5 };
+  await assert.rejects(p.app.move('10.0.0.2:9123'), /someone else/);
+  p.answer = c => c.path === 'me' ? { id: 1 } : { id: 5 };
+  await p.app.move('10.0.0.2:9123');
+  assert.deepEqual([p.app.status().server, waiting(p)], ['http://10.0.0.2:9123', 0]);
+  await p.start();
+  assert.equal(p.app.status().server, 'http://10.0.0.2:9123');
+});
+
+test('health data goes up before the copy comes down', async () => {
+  const p = await phone(), order = [];
+  p.app = connect({ http: async (url, o) => { order.push(url.split('/api/')[1]); return p.http(url, o); }, store: p.store, cache: p.cache, health: async post => { await post({ steps: [] }); throw new Error('no matter'); } });
+  await p.app.load(); await p.app.sync();
+  assert.deepEqual(order, ['health', 'sync']);
+});
+
 test('addresses as people type them', () => {
   assert.equal(address(' 192.168.0.160 '), 'http://192.168.0.160:8098');
   assert.equal(address('http://ha.local:8098/'), 'http://ha.local:8098');

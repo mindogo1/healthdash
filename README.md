@@ -11,7 +11,8 @@ machine. It runs on its own with Docker, or as an app (add-on) inside Home Assis
 - **Trends** for health and exercise, compared with the period before, with a detail page for each
 - **Nutrition**: a BMR calculator, a daily calorie target, and a macro builder that turns it into goals
 - **Separate people**, each with their own account, data, goals and connections
-- **An app for Android and iPhone** that works offline and syncs both ways
+- **An app for Android and iPhone** that works offline and syncs both ways. On Android it also reads Health Connect,
+  which is how data from Samsung Health and other apps arrives
 
 ## Run it on its own
 

@@ -2,9 +2,11 @@
 import { h, $, platform, toast, clockTime, ago, dayName } from '../../healthdash/app/static/dom.js';
 import * as F from '../../healthdash/app/static/forms.js';
 import { connect } from './offline.js';
-import { http, store, cache, deviceName, listen } from './native.js';
+import { healthSync } from './health.js';
+import { http, store, cache, deviceName, healthConnect, listen } from './native.js';
 
-const app = connect({ http, store, cache, onChange: bar });
+const health = healthConnect && healthSync({ plugin: healthConnect, store });
+const app = connect({ http, store, cache, onChange: bar, health: health?.send });
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 let offered = null; // a scanned pairing link
 
@@ -46,13 +48,55 @@ function menu(reload) {
         h('button', { class: 'btn quiet danger', 'aria-label': `Discard ${title}`, onclick: async () => { if (confirm('Discard this change? It has not reached HealthDash.')) { await app.discard(e.id); refresh(); platform.render(); } } }, 'Discard')); })) : h('p', {}, 'Everything on this phone is synced.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn danger', async onclick() {
       if (!confirm(s.waiting ? `Disconnect this phone? ${plural(s.waiting, 'change', 'changes')} not yet synced will be lost.` : 'Disconnect this phone from HealthDash?')) return;
-      await app.unpair(); F.close(); reload();
-    } }, 'Disconnect'), h('button', { class: 'btn primary', async onclick(e) {
+      await app.unpair(); await health?.off(); F.close(); reload();
+    } }, 'Disconnect'), h('button', { class: 'btn', onclick: () => move(reload) }, 'Change address'), h('button', { class: 'btn primary', async onclick(e) {
       e.target.disabled = true; e.target.textContent = 'Syncing…';
+      health?.hurry();
       const now = await syncNow();
       toast(!now.paired ? 'This phone was disconnected.' : now.online ? 'Synced' : 'HealthDash cannot be reached from here.');
       platform.render(); refresh();
     } }, 'Sync now'))));
+}
+
+function move(reload, url = app.status().server) {
+  F.open('Address of HealthDash', F.form({ button: 'Save', parts: [{ key: 'url', label: 'Address', value: url }],
+    save: async v => { await app.move(v.url); F.close(); toast('Connected'); reload(); } }));
+}
+
+/* The card in Settings. */
+function healthCard() {
+  if (!health) return null;
+  const box = h('div', { class: 'stack' }), head = h('span', { class: 'muted small' });
+  const button = (text, run, kind = '') => h('button', { class: `btn ${kind}`, async onclick(e) {
+    e.target.disabled = true;
+    try { await run(); } catch (x) { toast(x.message); }
+    await fill();
+  } }, text);
+  async function fill() {
+    const s = await health.status();
+    head.textContent = s.on ? (s.at ? `Read ${ago(s.at / 1000)}` : 'On') : 'Off';
+    const p = text => h('p', { class: 'muted' }, text);
+    box.replaceChildren(...(s.state === 'missing' ? [p('This phone does not have Health Connect.')]
+      : s.state === 'install' ? [p('Health Connect has to be installed or updated first.'), h('div', {}, button('Install Health Connect', health.manage))]
+      : !s.on ? [p('Reads steps, sleep, heart rate, workouts and more from this phone and sends them only to your own HealthDash.'),
+        p('Samsung Health has to share its data first: in Samsung Health open Settings, then Health Connect, and allow all data.'), h('div', {}, button('Turn on', turnOn, 'primary'))]
+      : [s.error && h('p', { class: 'err' }, s.error), p(`${s.allowed.length} of ${s.wanted} types of data allowed${s.count == null ? '' : `, ${plural(s.count, 'record', 'records')} sent last time`}. Read while the app is open.`),
+        h('div', { class: 'actions' }, button('Turn off', health.off, 'danger'), s.allowed.length < s.wanted && button('Allow more', turnOn),
+          button('Read now', async () => { health.hurry(); const now = await syncNow(); if (!now.online) throw new Error('HealthDash cannot be reached from here.'); }, 'primary'))]).filter(Boolean));
+  }
+  fill().catch(x => { box.textContent = x.message; });
+  return h('section', { class: 'card' }, h('header', {}, h('h2', {}, 'Health Connect'), head), box);
+}
+async function turnOn() {
+  if (!await health.on()) { await health.manage(); throw new Error('Allow HealthDash to read your data in Health Connect, then turn it on here.'); }
+  toast('Reading your last 30 days');
+  await syncNow();
+}
+async function offerHealth() {
+  if (!health || (await health.status()).state !== 'ready') return;
+  F.open('Samsung Health', h('div', { class: 'stack pad' }, h('p', {}, 'HealthDash can read your steps, sleep, heart rate and workouts from Health Connect, where Samsung Health shares them.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => F.close() }, 'Not now'),
+      h('button', { class: 'btn primary', onclick: async () => { F.close(); try { await turnOn(); } catch (x) { toast(x.message); } platform.reload(); } }, 'Turn on'))));
 }
 
 function pairing(reload) {
@@ -63,7 +107,7 @@ function pairing(reload) {
     s.waiting > 0 && h('p', {}, `${plural(s.waiting, 'change is', 'changes are')} still on this phone and will be sent once it is connected again.`),
     F.form({ button: 'Connect', parts: [{ key: 'url', label: 'Address', value: from.url, placeholder: '192.168.1.20:8098' }, { key: 'code', label: 'Code', value: from.code, placeholder: 'ABCD-2345' },
       { key: 'device', label: 'Name of this phone', value: deviceName }],
-    save: async v => { await app.pair(v.url, v.code, v.device); await reload(); } }));
+    save: async v => { await app.pair(v.url, v.code, v.device); await reload(); if (!(await health?.status())?.on) await offerHealth(); } }));
 }
 
 function link(url) {
@@ -72,14 +116,15 @@ function link(url) {
   // Filled in, not carried out: somebody else's link must not quietly connect this phone to their server.
   offered = { url: u.searchParams.get('url') || '', code: u.searchParams.get('code') || '' };
   if (!app.status().paired) platform.render?.();
-  else { offered = null; toast('This phone is already connected. Disconnect it first.'); }
+  else { const { url: to } = offered; offered = null; move(platform.reload, to); } // the same HealthDash somewhere else
 }
 
-Object.assign(platform, { api: app.api, pairing, menu });
+Object.assign(platform, { api: app.api, pairing, menu, health: healthCard });
 $('sync').onclick = () => menu(() => platform.render());
 start();
 async function start() {
   await app.load();
+  await health?.load();
   listen({ awake: syncNow, link });
   await import('../../healthdash/app/static/app.js');
   syncNow();
