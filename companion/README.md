@@ -24,8 +24,9 @@ Lost the phone? Disconnect it in the same place in Settings.
 
 ## Install it
 
-**Android**: open `healthdash.apk` on the phone and allow installing from that source. The latest build is on GitHub
-under Actions → Companion app → the newest run → Artifacts (sign in to download).
+**Android**: on the phone, download the `.apk` from the newest app release under
+[Releases](https://github.com/mindogo1/healthdash/releases), open it and allow installing from that source. Builds of
+the newest code are under Actions → Companion app → a run → Artifacts (sign in to download).
 
 Android only updates an app that was signed with the same key. Without your own key every build is signed differently,
 and you have to uninstall the old one first: sync before you do. To use your own key, create it once and keep it safe:
