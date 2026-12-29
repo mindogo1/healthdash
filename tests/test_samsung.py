@@ -198,6 +198,19 @@ def test_resting_heart_rate_is_estimated(uid, api):  # noqa: F811
     assert d["resting_hr"] == 48 and "resting_hr_estimated" not in d
 
 
+def test_water_that_comes_back_from_samsung_counts_once(uid, api, load):  # noqa: F811
+    api.post("/api/water", json={"ml": 250, "at": "2024-01-10T08:00:20Z"})
+    ingest.ingest(uid, {"timezone": "Europe/Vilnius", "hydration": [
+        {"start_time": "2024-01-10T10:00:19+02:00", "liters": .25, "metadata": {"id": "echo", "data_origin": "s"}},
+        {"start_time": "2024-01-10T11:00:00+02:00", "liters": .25, "metadata": {"id": "other", "data_origin": "s"}}]})
+    assert days(uid)["2024-01-10"]["water_ml"] == 500
+    samsung.remove(uid)
+    with db.tx() as con:
+        con.execute("DELETE FROM water WHERE source='hc'")
+    load(export())  # has 250 at the same minute, and 500 an hour later
+    assert days(uid)["2024-01-10"]["water_ml"] == 750
+
+
 def test_unknown_columns_are_reported(uid, load, caplog):
     out = load(export(table("com.samsung.health.weight", ["when", "kilos"], ["2024-01-10", 80])))
     assert out["useless"] == ["weight"] and "when, kilos" in caplog.text

@@ -28,7 +28,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Reads Health Connect, where Samsung Health puts its data. Only reads, and only while the app is open. */
+/**
+ * Reads Health Connect, where Samsung Health puts its data, and adds the water logged in HealthDash if asked to. Only while
+ * the app is open.
+ */
 @CapacitorPlugin(name = "Health")
 class HealthPlugin : Plugin() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -47,6 +50,8 @@ class HealthPlugin : Plugin() {
         "sleep" to SleepSessionRecord::class, "exercise" to ExerciseSessionRecord::class,
         "hydration" to HydrationRecord::class, "nutrition" to NutritionRecord::class,
     )
+
+    private val writeWater = HealthPermission.getWritePermission(HydrationRecord::class)
 
     override fun load() {
         ask = bridge.registerForActivityResult(PermissionController.createRequestPermissionResultContract()) { _ ->
@@ -85,7 +90,8 @@ class HealthPlugin : Plugin() {
 
     private fun reply(call: PluginCall) = run(call) {
         val out = JSObject().put("state", state())
-        if (state() == "ready") client().let { out.put("allowed", JSArray(allowed(it).keys)).put("wanted", wanted(it).size) }
+        if (state() == "ready") client().let { out.put("allowed", JSArray(allowed(it).keys)).put("wanted", wanted(it).size)
+            .put("water", writeWater in it.permissionController.getGrantedPermissions()) }
         out
     }
 
@@ -93,9 +99,14 @@ class HealthPlugin : Plugin() {
     fun status(call: PluginCall) = reply(call)
 
     @PluginMethod
-    fun allow(call: PluginCall) {
+    fun allow(call: PluginCall) = ask(call) { wanted(client()).values.map { HealthPermission.getReadPermission(it) }.toSet() }
+
+    @PluginMethod
+    fun allowWater(call: PluginCall) = ask(call) { setOf(writeWater, HealthPermission.getReadPermission(HydrationRecord::class)) }
+
+    private fun ask(call: PluginCall, wanted: () -> Set<String>) {
         if (state() != "ready") return reply(call)
-        val permissions = wanted(client()).values.map { HealthPermission.getReadPermission(it) }.toSet()
+        val permissions = wanted()
         activity.runOnUiThread {
             asking?.reject("Asked again.")
             asking = call
@@ -120,9 +131,20 @@ class HealthPlugin : Plugin() {
         val first = LocalDate.now(zone).minusDays((call.getInt("days") ?: 1) - 1L)
         // Asked for before reading, so that nothing deleted in between is missed.
         val next = if (may.isEmpty()) null else client.getChangesToken(ChangesTokenRequest(may.values.toSet()))
-        val data = HealthReader(client, may.keys, first, Instant.now(), zone).all()
+        val data = HealthReader(client, may.keys, first, Instant.now(), zone, context.packageName).all()
         if (may.isNotEmpty()) call.getString("changes")?.let { data.put("deleted", deleted(client, it)) }
         JSObject().put("data", data).put("changes", next)
+    }
+
+    /** from: the first day, drinks: [{id, at (milliseconds), ml}], all that were logged in HealthDash since then. */
+    @PluginMethod
+    fun writeWater(call: PluginCall) = run(call) {
+        val list = call.getArray("drinks")
+        val drinks = (0 until list.length()).map { list.getJSONObject(it) }
+            .map { Drink(it.getString("id"), Instant.ofEpochMilli(it.getLong("at")), it.getDouble("ml")) }
+        val from = LocalDate.parse(call.getString("from")).atStartOfDay(zone).toInstant()
+        val (written, deleted) = writeWater(client(), context.packageName, drinks, from, Instant.now(), zone)
+        JSObject().put("written", written).put("deleted", deleted)
     }
 
     private suspend fun deleted(client: HealthConnectClient, since: String): JSONArray {

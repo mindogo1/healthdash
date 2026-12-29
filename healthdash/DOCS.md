@@ -47,6 +47,9 @@ Good to know:
 - Samsung Health does not share its resting heart rate. HealthDash estimates it: the lowest steady half hour of heart rate
   while you slept. It needs a recorded night with at least three hours of heart rate, and can differ from Samsung's number
   by a few beats. A value from another app, or one you enter yourself, is used instead.
+- The app only reads, with one exception that you turn on yourself: Settings → Health Connect → Send water adds the
+  water you log in HealthDash to Health Connect, and follows when you change or delete it. In Android's Health Connect
+  settings, Samsung Health needs permission to read hydration. Turning it off leaves what was already sent.
 - Cycle and sexual health data is never read.
 
 ### Older data

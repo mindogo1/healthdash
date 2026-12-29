@@ -70,7 +70,7 @@ class HealthReaderTest {
     }
 
     private suspend fun read(may: Set<String>) =
-        HealthReader(client(), may, LocalDate.of(2026, 3, 19), at("20T09:00"), zone).all()
+        HealthReader(client(), may, LocalDate.of(2026, 3, 19), at("20T09:00"), zone, "io.github.mindogo1.healthdash").all()
 
     private fun keys(o: JSONObject) = o.keys().asSequence().toSet()
 

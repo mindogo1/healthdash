@@ -235,6 +235,19 @@ test('moving to another address keeps what is waiting', async () => {
   assert.equal(p.app.status().server, 'http://10.0.0.2:9123');
 });
 
+test('logged water is passed on right away', async () => {
+  const p = await phone(() => ({ id: 5 })), seen = [];
+  p.app = connect({ http: p.http, store: p.store, cache: p.cache, water: { on: () => true, write: async all => { seen.push(Object.keys(all).length); } } });
+  await p.app.load();
+  await p.app.api('water', 'POST', { ml: 250 });
+  await p.app.sync();
+  assert.equal(seen.length, 2);
+  p.net = 'down';
+  await p.app.api('water', 'POST', { ml: 250 });
+  await p.app.sync();
+  assert.equal(seen.length, 2);
+});
+
 test('health data goes up before the copy comes down', async () => {
   const p = await phone(), order = [];
   p.app = connect({ http: async (url, o) => { order.push(url.split('/api/')[1]); return p.http(url, o); }, store: p.store, cache: p.cache, health: async post => { await post({ steps: [] }); throw new Error('no matter'); } });

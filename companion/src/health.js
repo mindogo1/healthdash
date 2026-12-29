@@ -1,11 +1,11 @@
-/* Sends what Health Connect holds to HealthDash. Nothing is kept here: if it cannot be sent, it is read again later.
-   plugin: status(), allow(), manage(), read({days, changes}) -> {data, changes} */
+/* Sends what Health Connect holds to HealthDash, and if wanted the water logged in HealthDash the other way. Nothing is kept here: if it cannot be sent, it is read again later.
+   plugin: status(), allow(), manage(), read({days, changes}) -> {data, changes}, allowWater(), writeWater({from, drinks}) */
 const OFTEN = 5 * 60e3, DAY = 86400e3;
 // Watches deliver late and workouts get corrected, so every time also reads the week before.
 const FIRST = 30, AGAIN = 7;
 
 export function healthSync({ plugin, store, clock = () => Date.now() }) {
-  let state = {}, now = false;
+  let state = {}, now = false, wrote;
   const save = () => store.set('health', JSON.stringify(state));
 
   async function send(post) {
@@ -25,11 +25,31 @@ export function healthSync({ plugin, store, clock = () => Date.now() }) {
     await save();
   }
 
+  /* days: the current data by address, as it came from HealthDash. The plugin compares and changes only what differs. */
+  async function write(days) {
+    if (!state.on || !state.water) return;
+    const own = Object.entries(days).filter(([key]) => key.startsWith('day:')).sort(([a], [b]) => a < b ? -1 : 1);
+    if (!own.length) return;
+    const drinks = own.flatMap(([, d]) => d.water.filter(w => w.source === 'manual').map(w => ({ id: String(w.id), at: Math.round(w.ts * 1000), ml: w.ml })));
+    const all = { from: own[0][0].slice(4), drinks }, same = JSON.stringify(all);
+    if (same === wrote) return;
+    try { await plugin.writeWater(all); wrote = same; state.waterError = null; }
+    catch (e) { state.waterError = `Water could not be sent: ${e.message}`; }
+    await save();
+  }
+
   return {
     send,
+    water: { on: () => !!(state.on && state.water), write },
+    async sendWater(on) {
+      if (on && !(await plugin.allowWater()).water) return false;
+      state = { ...state, water: on, waterError: null }; wrote = null;
+      await save();
+      return true;
+    },
     load: async () => { state = JSON.parse(await store.get('health') || '{}'); state.tried = 0; },
     hurry: () => { now = true; },
-    status: async () => ({ allowed: [], wanted: 0, ...await plugin.status(), on: !!state.on, at: state.at, error: state.error, count: state.count }),
+    status: async () => ({ allowed: [], wanted: 0, ...await plugin.status(), on: !!state.on, at: state.at, error: state.error || state.waterError || null, sending: !!state.water, count: state.count }),
     manage: () => plugin.manage(),
     /* Asks for the permissions. False if nothing was allowed: after two refusals Android no longer asks. */
     async on() {

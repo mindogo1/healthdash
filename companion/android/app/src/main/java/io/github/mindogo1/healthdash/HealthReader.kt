@@ -25,6 +25,7 @@ import org.json.JSONObject
 class HealthReader(
     private val client: HealthConnectClient, private val may: Set<String>, private val first: LocalDate,
     private val until: Instant, private val zone: ZoneId,
+    private val own: String,
 ) {
     private val from = first.atStartOfDay(zone).toInstant()
     private val range = TimeRangeFilter.between(from, until)
@@ -135,7 +136,8 @@ class HealthReader(
                 .put("duration_seconds", Duration.between(r.startTime, r.endTime).seconds).put("metadata", meta(r.metadata))
         }
         records("exercise", ExerciseSessionRecord::class) { workout(it) }
-        records("hydration", HydrationRecord::class) { JSONObject().put("start_time", text(it.startTime, it.startZoneOffset)).put("liters", it.volume.inLiters).put("metadata", meta(it.metadata)) }
+        // What this app wrote is in HealthDash already.
+        records("hydration", HydrationRecord::class) { if (it.metadata.dataOrigin.packageName == own) null else JSONObject().put("start_time", text(it.startTime, it.startZoneOffset)).put("liters", it.volume.inLiters).put("metadata", meta(it.metadata)) }
         records("nutrition", NutritionRecord::class) { r ->
             val out = JSONObject().put("start_time", text(r.startTime, r.startZoneOffset)).put("metadata", meta(r.metadata))
                 .put("meal_type", when (r.mealType) { 1 -> "breakfast"; 2 -> "lunch"; 3 -> "dinner"; else -> "snack" })

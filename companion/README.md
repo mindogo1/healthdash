@@ -10,7 +10,8 @@ The same pages as in the browser, plus an offline mode:
 - Goals, new habits and other settings need a connection.
 
 On Android it can also read Health Connect, where Samsung Health and other apps share their data: turn it on in the app
-under Settings. It only reads, only while the app is open, and sends the data only to your own HealthDash.
+under Settings. It works only while the app is open, reads and never changes what other apps wrote, and sends the data only to your own HealthDash. If you turn it on, it also adds the
+water you log in HealthDash to Health Connect.
 
 It needs HealthDash 2.2.0 or newer.
 
@@ -28,7 +29,7 @@ Lost the phone? Disconnect it in the same place in Settings.
 ## Install it
 
 **Android**: on the phone, download
-[healthdash.apk](https://github.com/mindogo1/healthdash/raw/main/companion/healthdash.apk) (version 1.1.0), open it and
+[healthdash.apk](https://github.com/mindogo1/healthdash/raw/main/companion/healthdash.apk) (version 1.2.0), open it and
 allow installing from that source. Builds of the newest code are under Actions → Companion app → a run → Artifacts
 (sign in to download), but those are signed with another key.
 

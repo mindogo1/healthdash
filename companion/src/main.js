@@ -6,7 +6,7 @@ import { healthSync } from './health.js';
 import { http, store, cache, deviceName, healthConnect, listen } from './native.js';
 
 const health = healthConnect && healthSync({ plugin: healthConnect, store });
-const app = connect({ http, store, cache, onChange: bar, health: health?.send });
+const app = connect({ http, store, cache, onChange: bar, health: health?.send, water: health?.water });
 const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 let offered = null; // a scanned pairing link
 
@@ -82,7 +82,10 @@ function healthCard() {
         p('Samsung Health has to share its data first: in Samsung Health open Settings, then Health Connect, and allow all data.'), h('div', {}, button('Turn on', turnOn, 'primary'))]
       : [s.error && h('p', { class: 'err' }, s.error), p(`${s.allowed.length} of ${s.wanted} types of data allowed${s.count == null ? '' : `, ${plural(s.count, 'record', 'records')} sent last time`}. Read while the app is open.`),
         h('div', { class: 'actions' }, button('Turn off', health.off, 'danger'), s.allowed.length < s.wanted && button('Allow more', turnOn),
-          button('Read now', async () => { health.hurry(); const now = await syncNow(); if (!now.online) throw new Error('HealthDash cannot be reached from here.'); }, 'primary'))]).filter(Boolean));
+          button('Read now', async () => { health.hurry(); const now = await syncNow(); if (!now.online) throw new Error('HealthDash cannot be reached from here.'); }, 'primary')),
+        h('h3', {}, 'Water'), p(s.sending ? 'The water you log in HealthDash is added to Health Connect, where Samsung Health can pick it up. Changes and deletions follow.'
+          : 'Add the water you log in HealthDash to Health Connect, so that Samsung Health can pick it up?'),
+        h('div', {}, s.sending ? button('Stop sending water', () => health.sendWater(false)) : button('Send water', sendWater))]).filter(Boolean));
   }
   fill().catch(x => { box.textContent = x.message; });
   return h('section', { class: 'card' }, h('header', {}, h('h2', {}, 'Health Connect'), head), box);
@@ -91,6 +94,10 @@ async function turnOn() {
   if (!await health.on()) { await health.manage(); throw new Error('Allow HealthDash to read your data in Health Connect, then turn it on here.'); }
   toast('Reading your last 30 days');
   await syncNow();
+}
+async function sendWater() {
+  if (!await health.sendWater(true)) { await health.manage(); throw new Error('Allow HealthDash to write hydration in Health Connect, then turn it on here.'); }
+  toast((await syncNow()).online ? 'Water sent' : 'Water is sent once HealthDash can be reached');
 }
 async function offerHealth() {
   if (!health || (await health.status()).state !== 'ready') return;

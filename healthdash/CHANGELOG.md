@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0
+
+- The app for Android (1.2.0) can add the water you log in HealthDash to Health Connect, from where Samsung Health can
+  pick it up. Turn it on in the app under Settings, Health Connect
+- Water that comes back from Samsung Health that way counts once
+
 ## 2.4.1
 
 - Today: choosing a day in the row of days no longer hides the days after it

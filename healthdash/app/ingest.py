@@ -89,6 +89,10 @@ def _exercise(con, uid, rec, when):
 def drop_copies(con, uid):
     """What Health Connect delivers replaces the imported copy of it. Only for what is added up or listed: of steps the
     best source counts, and workouts know their duplicates."""
+    # Water logged here that the phone passed on to Samsung Health, and that came back as Samsung's.
+    con.execute("DELETE FROM water WHERE user_id=? AND source='hc' AND EXISTS (SELECT 1 FROM water m WHERE m.user_id="
+                "water.user_id AND m.source='manual' AND m.day BETWEEN date(water.day,'-1 day') AND date(water.day,'+1 day') "
+                "AND ABS(m.ts-water.ts)<=60 AND ABS(m.ml-water.ml)<1)", (uid,))
     for table in ("water", "food"):
         con.execute(f"DELETE FROM {table} WHERE user_id=? AND {IMPORTED} AND day IN "
                     f"(SELECT day FROM {table} WHERE user_id=? AND source='hc' AND NOT {IMPORTED})", (uid, uid))

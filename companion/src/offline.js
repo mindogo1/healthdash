@@ -39,7 +39,7 @@ const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.t
 
 /* http(url, {method, headers, data}) -> {status, headers, data}; rejects without a connection
    store: durable get/set of strings (async); cache: disposable get/set/keys/remove (sync) */
-export function connect({ http, store, cache, onChange = () => {}, patience = 1500, clock = () => new Date(), uuid = newId, health = async () => {} }) {
+export function connect({ http, store, cache, onChange = () => {}, patience = 1500, clock = () => new Date(), uuid = newId, health = async () => {}, water = { on: () => false, write: async () => {} } }) {
   let link = null, queue = [], sent = [], offlineUntil = 0, online = null, rejected = false, lastSync = null, skipped = 0, late = false;
   let turn = Promise.resolve(), saving = Promise.resolve();
 
@@ -139,6 +139,7 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
     lastSync = clock().getTime();
     await save();
     changed();
+    await water.write(all).catch(() => {});
     return news;
   }
 
@@ -161,6 +162,7 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
       await save(); changed();
       throw fail(e.error, { status: 400 });
     }
+    if (water.on() && /^water/.test(e.path) && !queue.includes(e)) sync(false); // on to Health Connect, without waiting for it
     return queue.includes(e) ? { id: e.id, waiting: true } : { ok: true, id: sent.find(x => x.id === e.id)?.server };
   }
 

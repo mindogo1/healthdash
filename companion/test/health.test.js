@@ -56,6 +56,27 @@ test('allowing more reads the whole month again', async () => {
   assert.deepEqual(p.reads.map(r => r.days), [30, 30]);
 });
 
+test('water goes out only when wanted, and only what was logged here', async () => {
+  const p = await phone(), out = [];
+  let may = false;
+  p.plugin.allowWater = async () => ({ water: may });
+  p.plugin.writeWater = async o => { out.push(o); return {}; };
+  const days = { me: {}, 'day:2026-03-20': { water: [{ id: 5, ts: 100.5, ml: 250, source: 'manual' }, { id: 6, ts: 200, ml: 300, source: 'hc' }] }, 'day:2026-03-19': { water: [] } };
+  await p.health.on();
+  await p.health.water.write(days);
+  assert.equal(await p.health.sendWater(true), false);
+  assert.equal(p.health.water.on(), false);
+  may = true;
+  assert.equal(await p.health.sendWater(true), true);
+  await p.health.water.write({ me: {} }); // no days: must not look like everything was deleted
+  await p.health.water.write(days); await p.health.water.write(days);
+  assert.deepEqual(out, [{ from: '2026-03-19', drinks: [{ id: '5', at: 100500, ml: 250 }] }]);
+  p.plugin.writeWater = async () => { throw new Error('no permission'); };
+  await p.start();
+  await p.health.water.write(days);
+  assert.match((await p.health.status()).error, /Water could not be sent: no permission/);
+});
+
 test('problems are shown', async () => {
   const p = await phone();
   await p.health.on();
