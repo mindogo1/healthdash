@@ -297,6 +297,18 @@ def test_food_from_macros_and_recent(api):
     assert (f["name"], f["kcal"]) == ("Eggs", 134)
 
 
+def test_water_edit(user, api):
+    at = "2026-03-20T08:00:00Z"
+    rid = api.post("/api/water", json={"ml": 500, "at": at}).get_json()["id"]
+    assert api.put(f"/api/water/{rid}", json={"ml": 200, "at": "2026-03-19T08:00:00Z"}).status_code == 200
+    assert day(user["id"], "2026-03-19")["water_ml"] == 200 and "water_ml" not in day(user["id"], "2026-03-20")
+    assert api.put(f"/api/water/{rid}", json={"ml": 0, "at": at}).status_code == 400
+    assert api.put(f"/api/water/{rid}", json={"ml": 5}, headers={"X-Remote-User-Id": "b"}).status_code == 404
+    send(user["id"], hydration=[{"liters": 1, "start_time": at, "end_time": at}])
+    imported = api.get("/api/day?date=2026-03-20").get_json()["water"][0]["id"]
+    assert "Samsung Health" in api.put(f"/api/water/{imported}", json={"ml": 5}).get_json()["error"]
+
+
 def test_manual_workout_edit_and_delete(api):
     w = {"type": "run", "minutes": 50, "distance_km": 10, "at": "2026-03-20T05:00:00Z"}
     aid = api.post("/api/activities", json=w).get_json()["id"]

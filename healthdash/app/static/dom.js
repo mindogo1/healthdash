@@ -31,12 +31,12 @@ export async function api(path, method = 'GET', data) {
 }
 
 let toastTimer;
-export function toast(message) {
+export function toast(message, action) {
   const t = $('toast');
-  t.textContent = message;
+  t.replaceChildren(message, ...(action ? [h('button', { onclick() { t.classList.remove('on'); action.run(); } }, action.label)] : []));
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), 3200);
+  toastTimer = setTimeout(() => t.classList.remove('on'), action ? 7000 : 3200);
 }
 
 // ---- dates and numbers ----

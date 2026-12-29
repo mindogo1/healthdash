@@ -61,7 +61,11 @@ async function today(params) {
     extra.sub && h('div', { class: 'muted small' }, extra.sub), extra.acts && h('div', { class: 'acts' }, extra.acts));
   const drink = ml => h('button', { class: 'btn', 'aria-label': `Add ${ml} ml of water`, onclick: async () => {
     const at = new Date(); const [Y, M, D] = day.split('-'); at.setFullYear(Y, M - 1, D);
-    act('water', 'POST', { ml, at: at.toISOString() });
+    try {
+      const { id } = await api('water', 'POST', { ml, at: at.toISOString() });
+      toast(`Added ${ml} ml`, { label: 'Undo', run: () => act(`water/${id}`, 'DELETE') });
+    } catch (e) { toast(e.message); }
+    render();
   } }, `+${ml}`);
   const weight = d.last.weight;
 
@@ -99,11 +103,12 @@ async function today(params) {
             sub: weight ? (weight.day === day ? 'Measured this day' : `Measured ${dayName(weight.day, { day: 'numeric', month: 'short' })}`) : 'No data', acts: [h('button', { class: 'btn', onclick: () => F.bodyForm(day, render) }, 'Log weight')] }),
           x.spo2 && tile('heart', 'Blood oxygen', n(x.spo2, 1), '%', { sub: 'Average' })),
         m.food && d.food.length > 0 && foodCard(d.food, x),
-        m.water && d.water.length > 0 && card('Water log', null, h('div', {}, d.water.map(w => entry(`${n(w.ml)} ml`, clockTime(w.ts), w, 'water')))),
+        m.water && d.water.length > 0 && card('Water log', null, h('div', {}, d.water.map(w => entry(`${n(w.ml)} ml`, clockTime(w.ts), w, 'water', () => F.waterForm(day, render, w))))),
         m.sleep && d.sleep.length > 0 && card('Sleep log', null, h('div', {}, d.sleep.map(q => entry(`${clockTime(q.start_ts)} to ${clockTime(q.end_ts)}`, mins((q.end_ts - q.start_ts) / 60), q, 'sleep'))))))];
 }
 
-const entry = (title, sub, row, table) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'muted small' }, sub, row.source !== 'manual' && `, ${F.SOURCES[row.source]}`)),
+const entry = (title, sub, row, table, edit) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'muted small' }, sub, row.source !== 'manual' && `, ${F.SOURCES[row.source]}`)),
+  edit && row.source === 'manual' && h('button', { class: 'btn quiet', 'aria-label': `Edit ${title}`, onclick: edit }, 'Edit'),
   h('button', { class: 'btn quiet danger', 'aria-label': `Delete ${title}`, onclick: () => act(`${table}/${row.id}`, 'DELETE') }, 'Delete'));
 
 function foodCard(food, x) {

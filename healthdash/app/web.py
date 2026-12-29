@@ -338,6 +338,17 @@ def ui_app():
                               (g.uid, uuid.uuid4().hex, day, ts, ml))
             return jsonify(id=cur.lastrowid)
 
+    @app.put("/api/water/<int:rid>")
+    def edit_water(rid):
+        data = body()
+        ml, (ts, day) = num(data, "ml", "Amount", 1, 10000), moment(data)
+        with db.tx() as con:
+            row = con.execute("SELECT source FROM water WHERE id=? AND user_id=?", (rid, g.uid)).fetchone() or abort(404)
+            if row["source"] != "manual":
+                raise Bad("This entry came from Samsung Health. Correct it there.")
+            con.execute("UPDATE water SET ml=?, ts=?, day=? WHERE id=?", (ml, ts, day, rid))
+        return jsonify(ok=True)
+
     @app.post("/api/food")
     def add_food():
         data = body()

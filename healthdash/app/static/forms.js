@@ -63,10 +63,10 @@ export function workoutForm(ctx, day, done, preset = 'strength', edit) {
   }));
 }
 
-export function waterForm(day, done) {
-  open('Add water', form({
-    parts: [{ key: 'ml', label: 'Amount (ml)', type: 'number', value: 250, half: true }, { key: 'at', label: 'When', type: 'datetime-local', value: now(day), half: true }],
-    save: v => send('water', 'POST', { ...v, at: iso(v.at) }, 'Water added', done),
+export function waterForm(day, done, edit) {
+  open(edit ? 'Edit water' : 'Add water', form({
+    parts: [{ key: 'ml', label: 'Amount (ml)', type: 'number', value: edit ? edit.ml : 250, half: true }, { key: 'at', label: 'When', type: 'datetime-local', value: edit ? local(edit.ts) : now(day), half: true }],
+    save: v => send(edit ? `water/${edit.id}` : 'water', edit ? 'PUT' : 'POST', { ...v, at: iso(v.at) }, edit ? 'Water updated' : 'Water added', done),
   }));
 }
 

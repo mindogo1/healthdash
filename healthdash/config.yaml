@@ -1,5 +1,5 @@
 name: HealthDash
-version: "1.0.0"
+version: "1.0.1"
 slug: healthdash
 description: Health dashboard and habit tracker with Samsung Health and Hevy sync
 arch:
