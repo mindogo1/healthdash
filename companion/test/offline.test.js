@@ -235,6 +235,27 @@ test('moving to another address keeps what is waiting', async () => {
   assert.equal(p.app.status().server, 'http://10.0.0.2:9123');
 });
 
+test('the history of each measurement is kept, and fetched a few times a day', async () => {
+  const p = await phone(() => ({})), http = p.http, asked = [];
+  p.http = async (url, o) => {
+    const path = url.split('/api/')[1];
+    if (!path.startsWith('trends/') || p.net === 'down') return http(url, o);
+    asked.push(path);
+    return { status: 200, headers: H, data: { key: path } };
+  };
+  p.snapshot = { 'trends?days=30': { cards: [{ key: 'steps' }, { key: 'sleep_h' }] } };
+  await p.start();
+  const settle = () => new Promise(r => setTimeout(r, 20));
+  await p.app.sync(); await settle();
+  await p.app.sync(); await settle();
+  assert.deepEqual(asked, ['trends/steps?days=30', 'trends/sleep_h?days=30']);
+  p.net = 'down';
+  assert.equal((await p.app.api('trends/sleep_h?days=30')).key, 'trends/sleep_h?days=30');
+  p.net = 'up'; p.time += 7 * 3600e3;
+  await p.app.sync(); await settle();
+  assert.equal(asked.length, 4);
+});
+
 test('logged water is passed on right away', async () => {
   const p = await phone(() => ({ id: 5 })), seen = [];
   p.app = connect({ http: p.http, store: p.store, cache: p.cache, water: { on: () => true, write: async all => { seen.push(Object.keys(all).length); } } });

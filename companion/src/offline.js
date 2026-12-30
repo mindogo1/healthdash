@@ -140,7 +140,25 @@ export function connect({ http, store, cache, onChange = () => {}, patience = 15
     await save();
     changed();
     await water.write(all).catch(() => {});
+    histories(all['trends?days=30']?.cards || []); // on its own, without holding anything up
     return news;
+  }
+
+  /* The history behind each measurement, so that it opens without a connection too. A few times a day is enough. */
+  let fetching = false;
+  async function histories(cards) {
+    if (fetching) return;
+    fetching = true;
+    const mine = link;
+    try {
+      for (const { key } of cards) {
+        const path = `trends/${key}?days=30`, had = cache.get(path);
+        if (had && clock().getTime() - JSON.parse(had).at < 6 * 3600e3) continue;
+        const data = await request(path, 'GET');
+        if (link !== mine) break;
+        remember(path, data);
+      }
+    } catch { /* next time */ } finally { fetching = false; }
   }
 
   const enqueue = (method, path, data) => { const e = { id: uuid(), method, path, data, made: clock().getTime() }; queue.push(e); return e; };

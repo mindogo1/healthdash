@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.0
+
+- Tap a tile on Today, such as Sleep or Water, to see its history
+- Workouts, food, water and sleep of a day moved from Today to their own tab, Logs, where you add, correct and delete them
+- On the phone this needs version 1.5.0 of the app, which also keeps the last 30 days of each history for when there is
+  no connection
+
 ## 2.7.0
 
 - Sleep, resting heart rate, blood oxygen, breathing rate, weight, body fat, VO₂ max, steps and workout time are rated

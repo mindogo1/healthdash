@@ -15,6 +15,7 @@ const PAGES = {
   habits: ['Habits', 'M4 6l2 2 3-3M4 13l2 2 3-3M4 20l2 2 3-3M13 6h7M13 13h7M13 20h7', habits],
   training: ['Training', 'M6.5 7v10M17.5 7v10M3 9.5v5M21 9.5v5M6.5 12h11', training],
   nutrition: ['Nutrition', 'M12 7c-2-2.5-7-2-7 4 0 5 3.5 9 5.5 9 .8 0 1-.5 1.5-.5s.7.5 1.5.5c2 0 5.5-4 5.5-9 0-6-5-6.5-7-4zM12 7c0-2 1-3.5 3-4', () => nutrition({ ctx, head, card, render, reload })],
+  logs: ['Logs', 'M8 6h12M8 12h12M8 18h12M3.5 6h.01M3.5 12h.01M3.5 18h.01', logs],
   trends: ['Trends', 'M3 17l6-6 4 4 8-9M15 6h6v6', trends],
   settings: ['Settings', 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5', settings],
 };
@@ -82,15 +83,29 @@ const segment = (label, options, value, pick) => h('div', { class: 'seg', role: 
 
 // ---- today ----
 
+const nameOf = d => d.day === d.today ? 'Today' : d.day === shift(d.today, -1) ? 'Yesterday' : dayName(d.day, { weekday: 'long', day: 'numeric', month: 'long' });
+
+/* The heading of a page about one day, with the days around it. */
+function dayHead(page, d) {
+  const { day } = d, to = v => go(page, v >= d.today ? {} : { d: v }), rings = page === 'today';
+  return [head(page === 'logs' ? `Logs: ${nameOf(d)}` : nameOf(d),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn icon', 'aria-label': 'Previous day', onclick: () => to(shift(day, -1)) }, '‹'),
+      h('button', { class: 'btn icon', 'aria-label': 'Next day', disabled: day === d.today, onclick: () => to(shift(day, 1)) }, '›'),
+      h('button', { class: 'btn primary', onclick: () => F.logMenu(ctx, day, render) }, 'Log'))),
+  h('div', { class: 'strip' }, d.strip.map(q => h('button', { 'aria-current': q.day === day && 'date', onclick: () => to(q.day),
+    'aria-label': dayName(q.day) + (rings ? `: ${q.done} of ${q.due} habits done` : '') },
+    dayName(q.day, { weekday: 'short' }), rings ? ring(q.due ? q.done / q.due : 0, toDate(q.day).getDate()) : h('b', { class: 'date num' }, toDate(q.day).getDate()))))];
+}
+
 async function today(params) {
   const d = await api(`day?date=${params.get('d') || ''}`);
   const { summary: x, day } = d, { goals: g, modules: m } = ctx, isToday = day === d.today;
-  const to = v => go('today', v >= d.today ? {} : { d: v });
-  const title = isToday ? 'Today' : day === shift(d.today, -1) ? 'Yesterday' : dayName(day, { weekday: 'long', day: 'numeric', month: 'long' });
-
-  const tile = (color, label, value, unit, extra = {}) => h('div', { class: 'tile', c: `var(--${color})` },
-    h('div', { class: 'label' }, h('span', { class: 'dot' }), label, extra.rating && h('a', { class: 'rated', href: `#/trends?m=${extra.rating[0]}`, 'aria-label': `${label}: ${LEVELS[extra.rating[1]]}. What this means` }, pill(extra.rating[1]))),
-    h('div', { class: 'value' }, value, unit && h('small', {}, ' ' + unit)),
+  // The whole tile opens the history; the buttons on it lie on top of that link.
+  const tile = (key, label, value, unit, extra = {}) => h('div', { class: 'tile open', c: paint(key) },
+    h('div', { class: 'label' }, h('span', { class: 'dot' }), h('a', { href: `#/trends?${new URLSearchParams({ m: key, from: day })}`, 'aria-label': `${label}: history` }, label),
+      h('span', { class: 'more', 'aria-hidden': 'true' }, '›')),
+    h('div', { class: 'value' }, value, unit && h('small', {}, ' ' + unit)), d.ratings?.[key] && h('div', {}, pill(d.ratings[key])),
     extra.goal ? h('div', { class: 'meter', role: 'img', 'aria-label': `${Math.round(100 * (extra.now || 0) / extra.goal)}% of goal` }, h('i', { css: { width: Math.min(100, 100 * (extra.now || 0) / extra.goal) + '%' } })) : null,
     extra.sub && h('div', { class: 'muted small' }, extra.sub), extra.acts && h('div', { class: 'acts' }, extra.acts));
   const drink = ml => h('button', { class: 'btn', 'aria-label': `Add ${ml} ml of water`, onclick: async () => {
@@ -101,53 +116,55 @@ async function today(params) {
     } catch (e) { toast(e.message); }
     render();
   } }, `+${ml}`);
-  const weight = d.last.weight, rate = key => d.ratings?.[key] && [key, d.ratings[key]];
+  const weight = d.last.weight;
 
   const due = d.habits.filter(q => q.due), rest = d.habits.filter(q => !q.due);
   const done = due.filter(q => q.done).length;
   return [
-    head(title,
-      h('div', { class: 'row' },
-        h('button', { class: 'btn icon', 'aria-label': 'Previous day', onclick: () => to(shift(day, -1)) }, '‹'),
-        h('button', { class: 'btn icon', 'aria-label': 'Next day', disabled: isToday, onclick: () => to(shift(day, 1)) }, '›'),
-        h('button', { class: 'btn primary', onclick: () => F.logMenu(ctx, day, render) }, 'Log'))),
-    h('div', { class: 'strip' }, d.strip.map(q => h('button', { 'aria-current': q.day === day && 'date', onclick: () => to(q.day),
-      'aria-label': `${dayName(q.day)}: ${q.done} of ${q.due} habits done` },
-      dayName(q.day, { weekday: 'short' }), ring(q.due ? q.done / q.due : 0, toDate(q.day).getDate())))),
+    ...dayHead('today', d),
     h('div', { class: 'cols today' },
       h('div', { class: 'stack' },
         card('Habits', due.length ? h('span', { class: 'muted' }, `${done} of ${due.length} done`) : null,
           due.map(q => habitRow(q, day)),
           !d.habits.length && h('div', { class: 'stack' }, h('p', { class: 'empty' }, 'No habits yet. Add one to tick off, count, or have filled in from your health data.'),
             h('div', {}, h('button', { class: 'btn', onclick: () => F.habitForm(ctx, render) }, 'Add a habit'))),
-          rest.length > 0 && h('p', { class: 'muted small pad' }, `Not planned today: ${rest.map(q => q.name).join(', ')}`)),
-        card('Workouts', h('button', { class: 'btn quiet', onclick: () => F.workoutForm(ctx, day, render) }, 'Add'),
-          d.activities.length ? h('div', {}, d.activities.map(activityRow)) : h('p', { class: 'empty' }, isToday ? 'Nothing yet today.' : 'No workouts on this day.'))),
+          rest.length > 0 && h('p', { class: 'muted small pad' }, `Not planned today: ${rest.map(q => q.name).join(', ')}`))),
       h('div', { class: 'stack' },
         h('div', { class: 'tiles' },
           tile('steps', 'Steps', n(x.steps), '', { goal: g.steps, now: x.steps, sub: [x.distance_km && `${n(x.distance_km, 1)} km`, x.floors && `${n(x.floors)} floors`].filter(Boolean).join(', ') || `Goal ${n(g.steps)}` }),
-          tile('move', 'Workout time', mins(x.active_min), '', { goal: g.active_min, now: x.active_min, sub: x.active_kcal ? `${n(x.active_kcal)} kcal active` : `Goal ${g.active_min} min` }),
-          m.water && tile('water', 'Water', n(x.water_ml || 0), 'ml', { goal: g.water_ml, now: x.water_ml, acts: [drink(250), drink(500), h('button', { class: 'btn', onclick: () => F.waterForm(day, render) }, 'Other')] }),
-          m.food && tile('food', 'Calories', n(x.kcal || 0), 'kcal', { goal: g.kcal, now: x.kcal,
+          tile('active_min', 'Workout time', mins(x.active_min), '', { goal: g.active_min, now: x.active_min, sub: x.active_kcal ? `${n(x.active_kcal)} kcal active` : `Goal ${g.active_min} min` }),
+          m.water && tile('water_ml', 'Water', n(x.water_ml || 0), 'ml', { goal: g.water_ml, now: x.water_ml, acts: [drink(250), drink(500), h('button', { class: 'btn', onclick: () => F.waterForm(day, render) }, 'Other')] }),
+          m.food && tile('kcal', 'Calories', n(x.kcal || 0), 'kcal', { goal: g.kcal, now: x.kcal,
             sub: x.kcal ? (x.kcal > g.kcal ? `${n(x.kcal - g.kcal)} over goal` : `${n(g.kcal - x.kcal)} left`) : `Goal ${n(g.kcal)}`, acts: [h('button', { class: 'btn', onclick: () => F.foodForm(ctx, day, render) }, 'Log food')] }),
-          m.sleep && tile('steps', 'Sleep', hours(x.sleep_h), '', { goal: g.sleep_h, now: x.sleep_h,
-            rating: rate('sleep_h'), sub: x.deep_h != null ? `Deep ${hours(x.deep_h)}, REM ${hours(x.rem_h)}` : d.sleep.length ? `${clockTime(d.sleep[0].start_ts)} to ${clockTime(d.sleep.at(-1).end_ts)}` : `Goal ${g.sleep_h} h` }),
-          tile('heart', 'Resting heart rate', x.resting_hr ? n(x.resting_hr) : '–', x.resting_hr ? 'bpm' : '', { rating: rate('resting_hr'), sub: [x.resting_hr_estimated && 'Estimated from your sleep', x.hr_min && `Range ${n(x.hr_min)} to ${n(x.hr_max)}`, x.hrv && `HRV ${n(x.hrv)} ms`].filter(Boolean).join(', ') || 'No data' }),
-          m.body && tile('body', 'Weight', weight ? n(weight.value, 1) : '–', weight ? 'kg' : '', {
+          m.sleep && tile('sleep_h', 'Sleep', hours(x.sleep_h), '', { goal: g.sleep_h, now: x.sleep_h,
+            sub: x.deep_h != null ? `Deep ${hours(x.deep_h)}, REM ${hours(x.rem_h)}` : d.sleep.length ? `${clockTime(d.sleep[0].start_ts)} to ${clockTime(d.sleep.at(-1).end_ts)}` : `Goal ${g.sleep_h} h` }),
+          tile('resting_hr', 'Resting heart rate', x.resting_hr ? n(x.resting_hr) : '–', x.resting_hr ? 'bpm' : '', { sub: [x.resting_hr_estimated && 'Estimated from your sleep', x.hr_min && `Range ${n(x.hr_min)} to ${n(x.hr_max)}`, x.hrv && `HRV ${n(x.hrv)} ms`].filter(Boolean).join(', ') || 'No data' }),
+          m.body && tile('weight', 'Weight', weight ? n(weight.value, 1) : '–', weight ? 'kg' : '', {
             sub: weight ? (weight.day === day ? 'Measured this day' : `Measured ${dayName(weight.day, { day: 'numeric', month: 'short' })}`) : 'No data', acts: [h('button', { class: 'btn', onclick: () => F.bodyForm(day, render) }, 'Log weight')] }),
-          x.spo2 && tile('heart', 'Blood oxygen', n(x.spo2, 1), '%', { rating: rate('spo2'), sub: 'Average' })),
-        m.food && d.food.length > 0 && foodCard(d.food, x),
-        m.water && d.water.length > 0 && card('Water log', null, h('div', {}, d.water.map(w => entry(`${n(w.ml)} ml`, clockTime(w.ts), w, 'water', () => F.waterForm(day, render, w))))),
-        m.sleep && d.sleep.length > 0 && card('Sleep log', null, h('div', {}, d.sleep.map(q => entry(`${clockTime(q.start_ts)} to ${clockTime(q.end_ts)}`, mins((q.end_ts - q.start_ts) / 60), q, 'sleep'))))))];
+          x.spo2 && tile('spo2', 'Blood oxygen', n(x.spo2, 1), '%', { sub: 'Average' }))))];
+}
+
+// ---- logs ----
+
+/* Everything entered or brought in on one day, to look up, correct or delete. */
+async function logs(params) {
+  const d = await api(`day?date=${params.get('d') || ''}`), { day } = d, m = ctx.modules;
+  const list = (title, rows, add, none) => card(title, h('button', { class: 'btn quiet', 'aria-label': `Add to ${title.toLowerCase()}`, onclick: add }, 'Add'), rows.length ? h('div', {}, rows) : h('p', { class: 'empty' }, none));
+  return [...dayHead('logs', d), h('div', { class: 'cols' },
+    list('Workouts', d.activities.map(activityRow), () => F.workoutForm(ctx, day, render), 'No workouts on this day.'),
+    m.water && list('Water', d.water.map(w => entry(`${n(w.ml)} ml`, clockTime(w.ts), w, 'water', () => F.waterForm(day, render, w))), () => F.waterForm(day, render), 'No water on this day.'),
+    m.food && (d.food.length ? foodCard(d.food, d.summary, day) : list('Food', [], () => F.foodForm(ctx, day, render), 'No food on this day.')),
+    m.sleep && list('Sleep', d.sleep.map(q => entry(`${clockTime(q.start_ts)} to ${clockTime(q.end_ts)}`, mins((q.end_ts - q.start_ts) / 60), q, 'sleep')), () => F.sleepForm(day, render), 'No sleep on this day.'))];
 }
 
 const entry = (title, sub, row, table, edit) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('div', { class: 'title' }, title), h('div', { class: 'muted small' }, sub, row.source !== 'manual' && `, ${F.SOURCES[row.source]}`, row.waiting && ', waiting to sync')),
   edit && row.source === 'manual' && h('button', { class: 'btn quiet', 'aria-label': `Edit ${title}`, onclick: edit }, 'Edit'),
   h('button', { class: 'btn quiet danger', 'aria-label': `Delete ${title}`, onclick: () => act(`${table}/${row.id}`, 'DELETE') }, 'Delete'));
 
-function foodCard(food, x) {
+function foodCard(food, x, day) {
   const macros = [['Protein', x.protein, ctx.goals.protein], ['Carbs', x.carbs, ctx.goals.carbs], ['Fat', x.fat, ctx.goals.fat]].filter(q => q[1] != null);
-  return card('Food', macros.length ? h('span', { class: 'muted small' }, macros.map(q => `${q[0]} ${n(q[1])}${q[2] ? ` of ${n(q[2])}` : ''} g`).join(', ')) : null,
+  return card('Food', h('button', { class: 'btn quiet', 'aria-label': 'Add to food', onclick: () => F.foodForm(ctx, day, render) }, 'Add'),
+    macros.length > 0 && h('p', { class: 'muted small' }, macros.map(q => `${q[0]} ${n(q[1])}${q[2] ? ` of ${n(q[2])}` : ''} g`).join(', ')),
     ctx.meals.filter(q => food.some(f => f.meal === q)).map(meal => h('div', {}, h('h3', { class: 'muted' }, meal[0].toUpperCase() + meal.slice(1)),
       food.filter(f => f.meal === meal).map(f => entry(f.name, `${n(f.kcal)} kcal`, f, 'food')))));
 }
@@ -330,9 +347,9 @@ const PATTERNS = {
 };
 
 async function trends(params) {
-  const days = params.get('days') || '30', metric = params.get('m');
-  const periods = segment('Period', PERIODS, days, v => go('trends', metric ? { m: metric, days: v } : { days: v }));
-  if (LOOK[metric]) return trendDetail(metric, days, periods);
+  const days = params.get('days') || '30', metric = params.get('m'), from = params.get('from');
+  const periods = segment('Period', PERIODS, days, v => go('trends', metric ? { m: metric, days: v, ...(from ? { from } : {}) } : { days: v }));
+  if (LOOK[metric]) return trendDetail(metric, days, periods, from);
   const t = await api(`trends?days=${days}`);
   const tile = c => h('a', { class: 'tile trend', href: `#/trends?m=${c.key}&days=${days}`, c: paint(c.key) },
     h('div', { class: 'grow' }, h('div', { class: 'label' }, h('span', { class: 'dot' }), c.name, pill(c.level)),
@@ -364,9 +381,10 @@ function patternCard({ tested, found }) {
     found.length > 0 && h('p', { class: 'muted small' }, `Clear differences among ${tested} comparisons. They show what happens together, not what causes what.`)));
 }
 
-async function trendDetail(key, days, periods) {
+async function trendDetail(key, days, periods, from) {
   const t = await api(`trends/${key}?days=${days}`), look = LOOK[key], color = paint(key), c = t.summary, f = look.fmt;
-  const top = [h('a', { class: 'back', href: `#/trends?days=${days}` }, '‹ All trends'), head(t.name, periods)];
+  const now = new Date(), today = !from || toDate(from).toDateString() === now.toDateString();
+  const top = [from ? h('a', { class: 'back', href: today ? '#/today' : `#/today?d=${encodeURIComponent(from)}` }, today ? '‹ Today' : `‹ ${dayName(from)}`) : h('a', { class: 'back', href: `#/trends?days=${days}` }, '‹ All trends'), head(t.name, periods)];
   if (!c) return [...top, h('div', { class: 'card muted' }, 'No data in this period. Try a longer one.')];
   const on = day => dayName(day, { weekday: 'short', day: 'numeric', month: 'short', year: day.slice(0, 4) === t.end.slice(0, 4) ? undefined : 'numeric' });
   const stat = (label, value, sub) => h('div', { class: 'tile' }, h('div', { class: 'label' }, label), h('div', { class: 'value' }, value), sub instanceof Node ? sub : h('div', { class: 'muted small' }, sub));
