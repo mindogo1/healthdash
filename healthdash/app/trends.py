@@ -7,7 +7,7 @@ Rules that keep the numbers honest:
 """
 from statistics import mean, median, variance
 
-from . import clock, db, nutrition, stats
+from . import clock, db, nutrition, ratings, stats
 
 # section: which half of the wall. total: grows during the day. weekly: exercise, summed per week, where a day
 # without data is a real zero. better: which direction is good, None if that depends on the person.
@@ -133,13 +133,14 @@ def _spark(days, key):
 def wall(con, uid, n):
     goals, modules = _goals(con, uid), db.get_setting(con, uid, "modules")
     start, current, previous = _periods(con, uid, n)
-    cards = []
+    cards, who = [], ratings.person(con, uid)
     for key, m in METRICS.items():
         if m.get("module") and not modules.get(m["module"]):
             continue
         card = summary(key, current, previous, goals)
         if card:
-            cards.append({**card, "spark": _spark(current, key)})
+            r = ratings.average(card, current, who) or {}
+            cards.append({**card, "spark": _spark(current, key), "level": r.get("level"), "missing": r.get("missing", False)})
     return {"start": start, "end": clock.today(), "days": len(current), "compared": bool(previous), "cards": cards,
             "patterns": patterns(current, modules)}
 
@@ -246,6 +247,7 @@ def detail(con, uid, key, n):
            "start": start, "end": clock.today(), "days": len(current), "summary": top}
     if not top:
         return out
+    out["rating"] = ratings.average(top, current, ratings.person(con, uid))
     shown = [v for v in vals if v[1]] if m.get("weekly") else vals
     high, low = max(shown, key=lambda v: v[1]), min(shown, key=lambda v: v[1])
     out["highest"], out["lowest"] = {"day": high[0], "value": high[1]}, {"day": low[0], "value": low[1]}

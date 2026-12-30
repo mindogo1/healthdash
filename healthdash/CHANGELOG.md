@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0
+
+- Sleep, resting heart rate, blood oxygen, breathing rate, weight, body fat, VO₂ max, steps and workout time are rated
+  Excellent, Good, Fair or Poor against published ranges, on Today and under Trends. Open one to see the ranges, where
+  you are in them, and the sources
+- Fill in your date of birth, sex and height under Nutrition for ratings that depend on them
+- On the phone this needs version 1.4.0 of the app
+
 ## 2.6.0
 
 - Reminders for habits: once a day, several times a day, or at intervals, such as every 2 hours from 09:00 to 21:00.

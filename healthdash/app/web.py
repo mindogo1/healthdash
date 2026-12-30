@@ -12,7 +12,7 @@ import segno
 from flask import Flask, abort, g, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
-from . import accounts, activities, clock, db, hass, hevy, ingest, nutrition, samsung, stats, trends
+from . import accounts, activities, clock, db, hass, hevy, ingest, nutrition, ratings, samsung, stats, trends
 
 DEV = os.environ.get("HEALTHDASH_DEV") == "1"
 INGRESS_PROXY = "172.30.32.2"
@@ -505,7 +505,7 @@ def ui_app(phones_only=False):
             last[kind] = dict(row) if row else None
         args = (g.uid, day)
         return dict(
-            day=day, today=today, summary=summary, last=last, strip=strip, habits=habit_rows,
+            day=day, today=today, summary=summary, ratings=ratings.of_day(summary, ratings.person(con, g.uid)), last=last, strip=strip, habits=habit_rows,
             activities=activities.fetch(con, g.uid, "AND a.day=?", (day,)),
             water=[dict(r) for r in con.execute(
                 "SELECT id,ts,ml,source FROM water WHERE user_id=? AND day=? ORDER BY ts DESC", args)],

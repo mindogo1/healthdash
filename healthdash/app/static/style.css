@@ -3,7 +3,7 @@
   --bg: #f2f5f2; --surface: #ffffff; --sunken: #e9eeea; --line: #dde3de; --axis: #bcc5be;
   --ink: #17201c; --ink-2: #57635d;
   --accent: #0b7257; --accent-ink: #ffffff; --accent-wash: #dcefe7;
-  --good: #0a7a3c; --danger: #b92f30; --danger-wash: #fbe7e6;
+  --good: #0a7a3c; --fair: #8a5a00; --fair-wash: #fbefd3; --danger: #b92f30; --danger-wash: #fbe7e6;
   --steps: #257de0; --move: #f47230; --water: #00b894; --food: #f2a600; --heart: #ec4647; --body: #6a4ce2;
   --sleep-deep: #0e3d7e; --sleep-rem: #2370cd; --sleep-light: #84b9f3; --sleep-awake: #a9b1ac;
   --r: 14px;
@@ -14,7 +14,7 @@
     --bg: #0e1211; --surface: #181d1b; --sunken: #232a27; --line: #2c3431; --axis: #47514d;
     --ink: #edf2ef; --ink-2: #a0aca6;
     --accent: #55d3a6; --accent-ink: #06231a; --accent-wash: #16382d;
-    --good: #5fce86; --danger: #f08786; --danger-wash: #3b2020;
+    --good: #5fce86; --fair: #e9bb62; --fair-wash: #392c12; --danger: #f08786; --danger-wash: #3b2020;
     --steps: #338ced; --move: #e76624; --water: #00a888; --food: #d28e05; --heart: #eb6263; --body: #9887ef;
     --sleep-deep: #1757ac; --sleep-rem: #338ced; --sleep-light: #9dc8f7; --sleep-awake: #66706b;
   }
@@ -148,6 +148,13 @@ body.out { display: block; } body.out #nav { display: none; } body.out main { ma
 .span { grid-column: 1 / -1; }
 button.item:hover .title { color: var(--accent); }
 .item .title { font-weight: 580; overflow-wrap: anywhere; }
+.rated { margin-left: auto; text-decoration: none; } .rate { margin-left: auto; font-size: 12px; font-weight: 620; border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+.rate.excellent { background: var(--good); color: var(--accent-ink); } .rate.good { background: var(--accent-wash); color: var(--good); }
+.rate.fair { background: var(--fair-wash); color: var(--fair); } .rate.poor { background: var(--danger-wash); color: var(--danger); }
+.judged { margin-bottom: 16px; } .judged a { color: var(--accent); }
+.ranges { list-style: none; margin: 0; padding: 0; } .ranges li { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 9px; }
+.ranges .here { background: var(--sunken); } .ranges .word { width: 68px; text-align: right; font-size: 13.5px; }
+.ranges .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; } .dot.excellent, .dot.good { background: var(--good); } .dot.fair { background: var(--fair); } .dot.poor { background: var(--danger); }
 .badge { font-size: 12px; background: var(--sunken); color: var(--ink-2); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
 .empty { color: var(--ink-2); padding: 10px 0 4px; }
 .scroll { overflow-x: auto; }

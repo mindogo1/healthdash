@@ -341,6 +341,8 @@ const activity = (e, types = {}) => ({ id: e.id, source: 'manual', waiting: true
 const habitDone = (h, v) => h.at_most ? v > 0 && v <= h.target : v > 0 && v >= h.target - 1e-9;
 
 export function withOutbox(d, queue, types) {
+  // Changed here and not yet known to HealthDash, which does the rating.
+  if (d.ratings) for (const e of queue) if (/^sleep/.test(e.path)) delete d.ratings.sleep_h; else if (e.path === 'body') delete d.ratings.resting_hr;
   const x = d.summary, plus = (key, v) => { if (v != null) x[key] = Math.max(0, (x[key] || 0) + v); };
   for (let e of queue) {
     let id = e.id;

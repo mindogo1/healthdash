@@ -27,6 +27,21 @@ two times. The HealthDash app for Android shows the reminders, on time and also 
 - The app learns of changes made elsewhere, in a browser or by your watch, only when it is opened.
 - If reminders stay away, open Android's settings for HealthDash, and set battery use to Unrestricted.
 
+## Ratings
+
+Trends and Today rate some measurements against published ranges for healthy adults. Under Trends the average of the
+chosen period is rated, once there are at least three days of data; on Today it is that one day, which says less. Open a
+measurement to see its ranges and their sources.
+
+- **Excellent** is used only where the evidence says that better than normal is healthier: resting heart rate, VO₂ max,
+  steps and exercise. For sleep, blood oxygen, breathing, weight and body fat, Good is the best there is.
+- **Fair** is just outside the healthy range, or below average. **Poor** is well outside it.
+- A resting heart rate estimated from sleep gets a rough rating, because medical ranges are for sitting awake.
+- Heart rate variability and the stages of sleep are not rated: there is no accepted healthy range.
+- Weight, body fat and VO₂ max need your date of birth, sex and height, under Nutrition. There are no ratings under 18.
+
+The lines between the ratings are partly HealthDash's own choice where a study gives none. It is a guide, not a diagnosis.
+
 ## Nutrition
 
 The BMR calculator uses the Mifflin-St Jeor formula, or Katch-McArdle if you know your body fat. BMR times an activity

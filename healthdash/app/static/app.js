@@ -89,7 +89,7 @@ async function today(params) {
   const title = isToday ? 'Today' : day === shift(d.today, -1) ? 'Yesterday' : dayName(day, { weekday: 'long', day: 'numeric', month: 'long' });
 
   const tile = (color, label, value, unit, extra = {}) => h('div', { class: 'tile', c: `var(--${color})` },
-    h('div', { class: 'label' }, h('span', { class: 'dot' }), label),
+    h('div', { class: 'label' }, h('span', { class: 'dot' }), label, extra.rating && h('a', { class: 'rated', href: `#/trends?m=${extra.rating[0]}`, 'aria-label': `${label}: ${LEVELS[extra.rating[1]]}. What this means` }, pill(extra.rating[1]))),
     h('div', { class: 'value' }, value, unit && h('small', {}, ' ' + unit)),
     extra.goal ? h('div', { class: 'meter', role: 'img', 'aria-label': `${Math.round(100 * (extra.now || 0) / extra.goal)}% of goal` }, h('i', { css: { width: Math.min(100, 100 * (extra.now || 0) / extra.goal) + '%' } })) : null,
     extra.sub && h('div', { class: 'muted small' }, extra.sub), extra.acts && h('div', { class: 'acts' }, extra.acts));
@@ -101,7 +101,7 @@ async function today(params) {
     } catch (e) { toast(e.message); }
     render();
   } }, `+${ml}`);
-  const weight = d.last.weight;
+  const weight = d.last.weight, rate = key => d.ratings?.[key] && [key, d.ratings[key]];
 
   const due = d.habits.filter(q => q.due), rest = d.habits.filter(q => !q.due);
   const done = due.filter(q => q.done).length;
@@ -131,11 +131,11 @@ async function today(params) {
           m.food && tile('food', 'Calories', n(x.kcal || 0), 'kcal', { goal: g.kcal, now: x.kcal,
             sub: x.kcal ? (x.kcal > g.kcal ? `${n(x.kcal - g.kcal)} over goal` : `${n(g.kcal - x.kcal)} left`) : `Goal ${n(g.kcal)}`, acts: [h('button', { class: 'btn', onclick: () => F.foodForm(ctx, day, render) }, 'Log food')] }),
           m.sleep && tile('steps', 'Sleep', hours(x.sleep_h), '', { goal: g.sleep_h, now: x.sleep_h,
-            sub: x.deep_h != null ? `Deep ${hours(x.deep_h)}, REM ${hours(x.rem_h)}` : d.sleep.length ? `${clockTime(d.sleep[0].start_ts)} to ${clockTime(d.sleep.at(-1).end_ts)}` : `Goal ${g.sleep_h} h` }),
-          tile('heart', 'Resting heart rate', x.resting_hr ? n(x.resting_hr) : '–', x.resting_hr ? 'bpm' : '', { sub: [x.resting_hr_estimated && 'Estimated from your sleep', x.hr_min && `Range ${n(x.hr_min)} to ${n(x.hr_max)}`, x.hrv && `HRV ${n(x.hrv)} ms`].filter(Boolean).join(', ') || 'No data' }),
+            rating: rate('sleep_h'), sub: x.deep_h != null ? `Deep ${hours(x.deep_h)}, REM ${hours(x.rem_h)}` : d.sleep.length ? `${clockTime(d.sleep[0].start_ts)} to ${clockTime(d.sleep.at(-1).end_ts)}` : `Goal ${g.sleep_h} h` }),
+          tile('heart', 'Resting heart rate', x.resting_hr ? n(x.resting_hr) : '–', x.resting_hr ? 'bpm' : '', { rating: rate('resting_hr'), sub: [x.resting_hr_estimated && 'Estimated from your sleep', x.hr_min && `Range ${n(x.hr_min)} to ${n(x.hr_max)}`, x.hrv && `HRV ${n(x.hrv)} ms`].filter(Boolean).join(', ') || 'No data' }),
           m.body && tile('body', 'Weight', weight ? n(weight.value, 1) : '–', weight ? 'kg' : '', {
             sub: weight ? (weight.day === day ? 'Measured this day' : `Measured ${dayName(weight.day, { day: 'numeric', month: 'short' })}`) : 'No data', acts: [h('button', { class: 'btn', onclick: () => F.bodyForm(day, render) }, 'Log weight')] }),
-          x.spo2 && tile('heart', 'Blood oxygen', n(x.spo2, 1), '%', { sub: 'Average' })),
+          x.spo2 && tile('heart', 'Blood oxygen', n(x.spo2, 1), '%', { rating: rate('spo2'), sub: 'Average' })),
         m.food && d.food.length > 0 && foodCard(d.food, x),
         m.water && d.water.length > 0 && card('Water log', null, h('div', {}, d.water.map(w => entry(`${n(w.ml)} ml`, clockTime(w.ts), w, 'water', () => F.waterForm(day, render, w))))),
         m.sleep && d.sleep.length > 0 && card('Sleep log', null, h('div', {}, d.sleep.map(q => entry(`${clockTime(q.start_ts)} to ${clockTime(q.end_ts)}`, mins((q.end_ts - q.start_ts) / 60), q, 'sleep'))))))];
@@ -262,6 +262,21 @@ function liftCard(lifts) {
   return box;
 }
 
+// How a value compares with published ranges, see ratings.py. The word is always there: colour alone says nothing to some.
+const LEVELS = { excellent: 'Excellent', good: 'Good', fair: 'Fair', poor: 'Poor' };
+const pill = level => LEVELS[level] && h('span', { class: `rate ${level}` }, LEVELS[level]);
+
+function ratingCard(r, value) {
+  if (!r) return null;
+  if (r.missing) return h('section', { class: 'card' }, h('h2', {}, 'Is that good?'),
+    h('p', { class: 'muted' }, 'That depends on your age, sex and height. ', h('a', { href: '#/nutrition' }, 'Fill them in under Nutrition'), ' to see it here.'));
+  return h('section', { class: 'card stack' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'Is that good?'), pill(r.level)),
+    r.ranges.length > 0 && h('ul', { class: 'ranges' }, r.ranges.map((q, i) => h('li', { class: i === r.here ? 'here' : '', 'aria-current': i === r.here && 'true' },
+      h('span', { class: `dot ${q.level}` }), h('span', { class: 'grow' }, q.label), i === r.here && h('b', { class: 'num' }, r.bmi ? `Your BMI: ${n(r.bmi, 1)}` : `You: ${value}`), h('span', { class: 'muted word' }, LEVELS[q.level])))),
+    r.notes.map(t => h('p', { class: 'small' }, t)),
+    h('p', { class: 'muted small' }, 'For healthy adults who are not pregnant. A guide, not a diagnosis. Sources: ', r.sources.map((q, i) => [i > 0 && '; ', h('a', { href: q.url, target: '_blank', rel: 'noopener noreferrer' }, q.name)]), '.'));
+}
+
 // ---- trends ----
 
 const mmss = m => { const t = Math.round(m * 60); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`; };
@@ -320,8 +335,9 @@ async function trends(params) {
   if (LOOK[metric]) return trendDetail(metric, days, periods);
   const t = await api(`trends?days=${days}`);
   const tile = c => h('a', { class: 'tile trend', href: `#/trends?m=${c.key}&days=${days}`, c: paint(c.key) },
-    h('div', { class: 'grow' }, h('div', { class: 'label' }, h('span', { class: 'dot' }), c.name),
+    h('div', { class: 'grow' }, h('div', { class: 'label' }, h('span', { class: 'dot' }), c.name, pill(c.level)),
       h('div', { class: 'value' }, LOOK[c.key].fmt(c.average), c.weekly && h('small', {}, ' a week')), days !== 'all' && change(c),
+      c.missing && h('div', { class: 'muted small' }, 'Fill in your age, sex and height under Nutrition to rate this'),
       c.goal_days != null && h('div', { class: 'muted small' }, `Goal met on ${c.goal_days} of ${c.count} days`)),
     spark(c.spark, paint(c.key)));
   const wall = (section, title, hint) => {
@@ -384,7 +400,7 @@ async function trendDetail(key, days, periods) {
     series: [{ key: 'value', name: 'Average', color }], fmt: f, axis: look.axis, label: q => dayName(q.day, { month: 'long', year: 'numeric' }), tick: q => dayName(q.day, { month: 'short' }), goal, goalName: key === 'weight' ? 'Target' : 'Goal' }));
   if (charts.length % 2 === 0) charts.at(-1).classList.add('span');
   return [...top, h('div', { class: 'tiles four' }, stat(t.weekly ? 'Average a week' : 'Average', f(c.average), days === 'all' ? `Since ${on(t.start)}` : change(c)),
-    stat(`${names[0]} day`, f(t[best[0]].value), on(t[best[0]].day)), stat(`${names[1]} day`, f(t[best[1]].value), on(t[best[1]].day)), fourth), h('div', { class: 'cols' }, charts)];
+    stat(`${names[0]} day`, f(t[best[0]].value), on(t[best[0]].day)), stat(`${names[1]} day`, f(t[best[1]].value), on(t[best[1]].day)), fourth), h('div', { class: 'judged' }, ratingCard(t.rating, f(c.average))), h('div', { class: 'cols' }, charts)];
 }
 
 // ---- settings ----
