@@ -203,7 +203,8 @@ async function habits() {
   const move = (i, by) => { const ids = live.map(q => q.id); [ids[i], ids[i + by]] = [ids[i + by], ids[i]]; act('habits/order', 'POST', { ids }); };
   const when = q => q.per_week ? `${q.per_week}× a week` : q.weekdays === 127 ? 'Every day' : q.weekdays === 31 ? 'Weekdays'
     : ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].filter((_, i) => q.weekdays >> i & 1).join(', ');
-  const what = q => q.kind === 'check' ? '' : q.unit === 'sessions' && q.target === 1 ? ' (automatic)' : `, ${q.at_most ? 'at most' : 'at least'} ${n(q.target, 1)} ${q.unit}${q.kind === 'auto' ? ' (automatic)' : ''}`;
+  const auto = q => /^(did|min):/.test(q.metric) && ctx.auto[q.metric] ? ` (automatic, from ${ctx.auto[q.metric.replace('min:', 'did:')][0]})` : ' (automatic)';
+  const what = q => q.kind === 'check' ? '' : q.unit === 'sessions' && q.target === 1 ? auto(q) : `, ${q.at_most ? 'at most' : 'at least'} ${n(q.target, 1)} ${q.unit}${q.kind === 'auto' ? auto(q) : ''}`;
   const units = (v, u) => `${v} ${u}${v === 1 ? '' : 's'}`;
   return [head('Habits', h('button', { class: 'btn primary', onclick: () => F.habitForm(ctx, render) }, 'New habit')),
     !live.length && h('section', { class: 'card' }, h('p', { class: 'empty' }, 'No habits yet. Automatic habits, such as 8,000 steps or 3 workouts a week, fill themselves in from your data.')),

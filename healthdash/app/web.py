@@ -414,7 +414,7 @@ def ui_app(phones_only=False):
                     "SELECT rowid AS id,device,seen FROM sessions WHERE user_id=? AND device IS NOT NULL "
                     "ORDER BY seen DESC", (g.uid,))], today=clock.today(), version=VERSION,
                 goals=get("goals"), modules=get("modules"),
-                types=activities.TYPES, auto=stats.AUTO, meals=MEALS,
+                types=activities.TYPES, auto=stats.auto(con, g.uid), meals=MEALS,
                 hevy={"connected": bool(get("hevy_key")), "status": get("hevy_status")},
                 phone={"base": lan_url(con), "status": get("hc_status")},
                 samsung=samsung.status(con, g.uid),
@@ -768,8 +768,11 @@ def ui_app(phones_only=False):
         if kind not in ("check", "count", "auto"):
             raise Bad("Pick how the habit is tracked.")
         metric = data.get("metric") if kind == "auto" else None
-        if kind == "auto" and metric not in stats.AUTO:
-            raise Bad("Pick what the habit follows.")
+        if kind == "auto":
+            with db.ro() as con:
+                auto = stats.auto(con, g.uid)
+            if not isinstance(metric, str) or metric not in auto:
+                raise Bad("Pick what the habit follows.")
         per_week = num(data, "per_week", "Times per week", 1, 7, required=False)
         weekdays = int(num(data, "weekdays", "Days", 0, 127, required=False) or 0)
         if not per_week and not weekdays:
@@ -777,7 +780,7 @@ def ui_app(phones_only=False):
         return dict(name=text(data, "name", "Name", 80, required=True), icon=text(data, "icon", "Icon", 8),
                     kind=kind, metric=metric, at_most=int(bool(data.get("at_most")) and kind != "check"),
                     target=1 if kind == "check" else num(data, "target", "Target", 0.01, 1e6),
-                    unit=stats.AUTO[metric][1] if metric else text(data, "unit", "Unit", 20),
+                    unit=auto[metric][1] if metric else text(data, "unit", "Unit", 20),
                     weekdays=weekdays or 127, per_week=int(per_week) if per_week else None,
                     # A phone app from before there were reminders does not send any: keep them.
                     **({"remind": reminder(data["remind"])} if "remind" in data else {}))

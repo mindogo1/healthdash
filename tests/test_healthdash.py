@@ -304,6 +304,36 @@ def test_automatic_habits_follow_data(user, api):
     assert api.post(f"/api/habits/{h['id']}/log", json={"value": 1}).status_code == 400
 
 
+def test_habit_follows_one_kind_of_workout(user, api):
+    data = dict(name="Stretch", kind="auto", metric="did:stretching", target=1, weekdays=127)
+    assert api.post("/api/habits", json=data).status_code == 400  # never done, so not offered
+    stretch = lambda d, wid, minutes=15: watch(71, f"{d}T07:00:00+02:00", f"{d}T07:{minutes}:00+02:00", wid,
+                                                 duration_seconds=minutes * 60)
+    send(user["id"], exercise=[stretch("2026-03-19", "a"), stretch("2026-03-20", "b"), watch()])
+    options = api.get("/api/me").get_json()["auto"]
+    assert options["did:stretching"] == ["Stretching", "sessions"] and options["min:stretching"][1] == "min"
+    habit(api, **data)
+    habit(api, **{**data, "name": "Long stretch", "metric": "min:stretching", "target": 20})
+    times, minutes = api.get("/api/habits").get_json()["habits"]
+    assert times["done"] and times["value"] == 1 and times["streak"] == 2 and times["unit"] == "sessions"
+    assert not minutes["done"] and minutes["value"] == 15 and minutes["history"]["2026-03-19"] == [15, False]
+    # The same session logged by hand, under another name and by more than half at the same time, still counts once.
+    api.post("/api/activities", json={"type": "yoga", "title": "Morning", "minutes": 15, "at": "2026-03-20T07:01:00+02:00"})
+    acts = api.get("/api/day?date=2026-03-20").get_json()["activities"]
+    assert sorted(a["title"] for a in acts) == ["Morning", "Strength training"]
+    assert [h["value"] for h in api.get("/api/habits").get_json()["habits"]] == [1, 15]
+
+
+def test_followed_workout_stays_on_offer(user, api):
+    at = "2026-03-20T07:00:00+02:00"
+    aid = api.post("/api/activities", json={"type": "yoga", "title": " Deep  Stretch ", "minutes": 10, "at": at}).get_json()["id"]
+    habit(api, kind="auto", metric="did:deep stretch", target=1)
+    assert only(api)["done"]
+    api.delete(f"/api/activities/{aid}")
+    assert not only(api)["done"]
+    assert "did:deep stretch" in api.get("/api/me").get_json()["auto"]
+
+
 def test_at_most_needs_something_logged(api):
     habit(api, name="Eat less", kind="auto", metric="kcal", target=2000, at_most=True)
     assert only(api)["done"] is False

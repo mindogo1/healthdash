@@ -15,6 +15,44 @@ AUTO = {
     "sleep_h": ("Sleep", "h"), "water_ml": ("Water", "ml"), "kcal": ("Calories eaten", "kcal"),
     "protein": ("Protein", "g"),
 }
+# One kind of workout, by the name its source gives it: "did:stretching" counts sessions, "min:stretching" minutes.
+BY_NAME = {"did": "sessions", "min": "min"}
+MAX_NAMES = 60
+
+
+def auto(con, uid):
+    """AUTO, and the workouts this person does or has a habit for."""
+    names, used = {}, []
+    for r in con.execute("SELECT title,COUNT(*) AS n FROM activities a WHERE a.user_id=? AND a.hidden=0 AND trim(title)!='' "
+                         "GROUP BY title ORDER BY n DESC,title", (uid,)):
+        names.setdefault(_plain(r["title"]), r["title"].strip())
+    for r in con.execute("SELECT metric FROM habits WHERE user_id=? AND metric LIKE '___:%'", (uid,)):
+        used.append(r["metric"][4:])
+    keep = dict.fromkeys([*used, *list(names)[:MAX_NAMES]])
+    out = dict(AUTO)
+    for key in sorted(keep):
+        label = names.get(key) or key.capitalize()
+        out[f"did:{key}"] = (label, BY_NAME["did"])
+        out[f"min:{key}"] = (f"{label}, minutes", BY_NAME["min"])
+    return out
+
+
+def _plain(name):
+    return " ".join(name.split()).casefold()
+
+
+def _by_name(con, uid, d0, d1):
+    """{"did:stretching": {day: sessions}, "min:stretching": {day: minutes}, ...}. A session recorded by two apps
+    counts once, under the names of both."""
+    out = {}
+    for r in con.execute(
+            "SELECT a.day,a.duration_s,a.title,(SELECT json_group_array(d.title) FROM activities d WHERE d.dup_of=a.id) "
+            f"AS others FROM activities a WHERE {activities.VISIBLE} AND a.day BETWEEN ? AND ?", (uid, d0, d1)):
+        for name in {_plain(t) for t in (r["title"], *json.loads(r["others"]))} - {""}:
+            for key, amount in ((f"did:{name}", 1), (f"min:{name}", r["duration_s"] / 60)):
+                days = out.setdefault(key, {})
+                days[r["day"]] = days.get(r["day"], 0) + amount
+    return out
 
 
 def _nights(rows):
@@ -167,10 +205,14 @@ def habits(con, uid, day, history=182, archived=False):
         "SELECT * FROM habits WHERE user_id=? AND archived<=? ORDER BY archived,sort,id", (uid, int(archived)))]
     today = clock.today()
     start = min(clock.monday(clock.shift(today, -history)), clock.shift(day, -6))
-    auto = daily(con, uid, start, max(today, day), all_day_hr=False) if any(h["kind"] == "auto" for h in rows) else {}
+    follows = {h["metric"] for h in rows if h["kind"] == "auto"}
+    data = daily(con, uid, start, max(today, day), all_day_hr=False) if follows & AUTO.keys() else {}
+    named = _by_name(con, uid, start, max(today, day)) if follows - AUTO.keys() else {}
     for h in rows:
-        if h["kind"] == "auto":
-            values = {d: v.get(h["metric"]) for d, v in auto.items() if v.get(h["metric"])}
+        if h["kind"] == "auto" and h["metric"] not in AUTO:
+            values = named.get(h["metric"], {})
+        elif h["kind"] == "auto":
+            values = {d: v.get(h["metric"]) for d, v in data.items() if v.get(h["metric"])}
         else:
             values = {r["day"]: r["value"] for r in con.execute(
                 "SELECT day,value FROM habit_logs WHERE habit_id=? AND day>=? AND value!=0", (h["id"], start))}

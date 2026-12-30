@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.0
+
+- An automatic habit can follow one kind of workout, such as Stretching, by times or by minutes. Under Follows you find
+  every workout you have done at least once, under the name it has in Samsung Health, Hevy or HealthDash
+- On the phone this needs version 1.7.0 of the app
+
 ## 2.9.0
 
 - Habits with a number, such as steps or water, are shaded by how near you came to the goal: 5,000 of 8,000 steps is
