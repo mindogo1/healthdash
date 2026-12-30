@@ -31,7 +31,7 @@ Lost the phone? Disconnect it in the same place in Settings.
 ## Install it
 
 **Android**: on the phone, download
-[healthdash.apk](https://github.com/mindogo1/healthdash/raw/main/companion/healthdash.apk) (version 1.5.0), open it and
+[healthdash.apk](https://github.com/mindogo1/healthdash/raw/main/companion/healthdash.apk) (version 1.6.0), open it and
 allow installing from that source. Builds of the newest code are under Actions → Companion app → a run → Artifacts
 (sign in to download), but those are signed with another key.
 

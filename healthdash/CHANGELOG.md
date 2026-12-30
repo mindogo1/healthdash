@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.9.0
+
+- Habits with a number, such as steps or water, are shaded by how near you came to the goal: 5,000 of 8,000 steps is
+  darker than 1,000, and only a met goal has the full colour. On Today and in the calendar under Habits
+- On the phone this needs version 1.6.0 of the app
+
 ## 2.8.0
 
 - Tap a tile on Today, such as Sleep or Water, to see its history

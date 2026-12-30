@@ -1,6 +1,6 @@
 import { h, s, $, api, platform, setPerson, toast, shift, toDate, dayName, clockTime, n, mins, hours, ago } from './dom.js';
 import { olderData } from './samsung.js';
-import { chart, byWeek, ring, heatmap, hideTip, spark } from './charts.js';
+import { chart, byWeek, ring, heatmap, near, hideTip, spark } from './charts.js';
 import * as F from './forms.js';
 import { say } from './remind.js';
 import { nutrition } from './nutrition.js';
@@ -173,15 +173,16 @@ function habitRow(q, day) {
   const log = value => act(`habits/${q.id}/log`, 'POST', { date: day, value });
   const goal = `${q.at_most ? 'at most ' : ''}${n(q.target, 1)} ${q.unit}`;
   const streak = q.per_week ? `${q.week_done} of ${q.per_week} this week` : q.streak > 1 ? `${q.streak} day streak` : '';
+  const part = near(q, q.value, q.done), mark = q.done ? ' on' : part == null ? '' : ' part', css = part == null ? {} : { '--part': part };
   let control;
   if (q.kind === 'check') control = h('button', { class: 'check', 'aria-pressed': String(q.done), 'aria-label': `${q.name} done`, onclick: () => log(q.done ? 0 : 1) }, tick());
   else if (q.kind === 'count') {
     const step = q.target >= 20 ? 5 : 1;
     control = h('div', { class: 'stepper' }, h('button', { 'aria-label': `Less ${q.name}`, onclick: () => log(Math.max(0, q.value - step)) }, '−'),
-      h('button', { class: 'btn val quiet num', 'aria-label': `Set ${q.name}`, css: { width: 'auto', 'border-radius': '10px', 'font-size': '15px' }, onclick: () => F.open(q.name, F.form({
+      h('button', { class: 'btn val quiet num' + mark, 'aria-label': `Set ${q.name}`, css: { ...css, width: 'auto', 'border-radius': '10px', 'font-size': '15px' }, onclick: () => F.open(q.name, F.form({
         parts: [{ key: 'value', label: `Value${q.unit ? ` (${q.unit})` : ''}`, type: 'number', step: 'any', value: q.value }], save: async v => { await api(`habits/${q.id}/log`, 'POST', { date: day, value: v.value || 0 }); F.close(); render(); } })) }, n(q.value, 1)),
       h('button', { 'aria-label': `More ${q.name}`, onclick: () => log(q.value + step) }, '+'));
-  } else control = h('span', { class: 'check' + (q.done ? ' on' : ''), role: 'img', 'aria-label': q.done ? 'Done' : 'Not done yet' }, tick());
+  } else control = h('span', { class: 'check' + mark, css, role: 'img', 'aria-label': q.done ? 'Done' : part == null ? 'Not done yet' : q.at_most ? 'Over the limit' : `${Math.floor(part * 100)}% of the goal` }, tick());
   const session = q.unit === 'sessions' && q.target === 1;
   const detail = [session ? '' : q.kind === 'auto' ? `${n(q.value, 1)} of ${goal}` : q.kind === 'count' ? `Goal ${goal}` : '', streak].filter(Boolean).join(', ');
   return h('div', { class: 'habit' }, h('span', { class: 'emoji', 'aria-hidden': 'true' }, q.icon || '•'),

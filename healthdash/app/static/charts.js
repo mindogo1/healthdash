@@ -186,6 +186,11 @@ export function ring(share, text, size = 38) {
     s('text', { x: 19, y: 19.5 }, text));
 }
 
+/* How near a habit with a number came to its goal, between 0 and 1. Null for nothing, for done and for ticking off.
+   With "at most" as the goal it is how near the limit one stayed after going over it. */
+export const near = (habit, value, done) => done || !(value > 0) || habit.kind === 'check' ? null
+  : Math.min(1, habit.at_most ? habit.target / value : value / habit.target);
+
 // One column per week, Monday on top.
 export function heatmap(habit, today, weeks = 26) {
   const cell = 13, gap = 3, step = cell + gap;
@@ -196,11 +201,11 @@ export function heatmap(habit, today, weeks = 26) {
     const day = shift(start, i);
     if (day > today) break;
     const [value, done] = habit.history[day] || [0, false];
-    const due = habit.per_week || habit.weekdays >> (i % 7) & 1;
+    const due = habit.per_week || habit.weekdays >> (i % 7) & 1, part = near(habit, value, done);
     const rect = s('rect', { x: Math.floor(i / 7) * step + .5, y: (i % 7) * step + .5, width: cell - 1, height: cell - 1, rx: 3,
-      class: done ? 'y' : value ? 'p' : due ? '' : 'off' });
+      class: done ? 'y' : value ? 'p' : due ? '' : 'off', css: part == null ? {} : { '--part': part } });
     rect.addEventListener('pointermove', e => showTip(e.clientX, e.clientY, dayName(day),
-      [{ color: 'var(--accent)', value: habit.kind === 'check' ? (done ? 'Done' : due ? 'Not done' : 'Day off') : `${n(value, 1)} ${habit.unit}` }]));
+      [{ color: 'var(--accent)', value: habit.kind === 'check' ? (done ? 'Done' : due ? 'Not done' : 'Day off') : `${n(value, 1)} of ${habit.at_most ? 'at most ' : ''}${n(habit.target, 1)} ${habit.unit}` }]));
     rect.addEventListener('pointerleave', hideTip);
     svg.append(rect);
   }

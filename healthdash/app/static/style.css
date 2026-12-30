@@ -91,6 +91,10 @@ main.busy { opacity: .55; transition: opacity .15s .15s; }
 .check:hover { border-color: var(--accent); }
 .check[aria-pressed=true], .check.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .check svg { width: 20px; height: 20px; }
+.part { position: relative; isolation: isolate; }
+.part::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--accent); opacity: calc(.12 + .38 * var(--part)); }
+.stepper .val.part { color: var(--ink); } .stepper .val.on { background: var(--accent); color: var(--accent-ink); }
+.check.part { border-color: transparent; } .check.part::before { inset: -2px; }
 span.check { border-style: dashed; } span.check.on { border-style: solid; }
 .stepper { display: flex; align-items: center; gap: 4px; }
 .stepper button { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: none; font-size: 19px; line-height: 1; }
@@ -98,7 +102,7 @@ span.check { border-style: dashed; } span.check.on { border-style: solid; }
 .stepper .val { min-width: 62px; text-align: center; }
 .off { opacity: .55; }
 .heat { display: block; width: 100%; height: auto; max-width: 480px; }
-.heat rect { fill: var(--sunken); } .heat rect.y { fill: var(--accent); } .heat rect.p { fill: var(--accent); opacity: .35; } .heat rect.off { fill: none; stroke: var(--line); opacity: 1; }
+.heat rect { fill: var(--sunken); } .heat rect.y { fill: var(--accent); } .heat rect.p { fill: var(--accent); opacity: calc(.22 + .48 * var(--part, .3)); } .heat rect.off { fill: none; stroke: var(--line); opacity: 1; }
 .facts { display: flex; gap: 22px; flex-wrap: wrap; margin: 12px 0; }
 .facts b { display: block; font-size: 19px; font-weight: 640; line-height: 1.25; }
 .facts span { color: var(--ink-2); font-size: 13px; }
