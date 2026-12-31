@@ -163,39 +163,61 @@ def _done(h, value):
     return value >= h["target"] - 1e-9 and value > 0
 
 
-def _progress(h, done, today, start):
-    """Streaks and completion rate from the days it was done."""
-    first = max(min([h["created_day"], *done]), start)
-    streak = best = 0
+PASSES = 2  # so many days a month the streak of a habit can be protected
+
+
+def _streak(h, done, passes, first, last, unfinished=True):
+    """(current, best) up to and including the day or week of `last`. A protected day neither adds to a streak nor
+    ends it. unfinished: `last` can still be done, so it does not end the streak either."""
     if h["per_week"]:
-        unit, week, last = "week", clock.monday(first), clock.monday(today)
-        weeks = []
+        week, steps = clock.monday(first), []
         while week <= last:
-            weeks.append(sum(clock.shift(week, i) in done for i in range(7)) >= h["per_week"])
+            days = {clock.shift(week, i) for i in range(7)}
+            n = len(days & done)
+            steps.append(True if n >= h["per_week"] else None if n + len(days & passes) >= h["per_week"] else False)
             week = clock.shift(week, 7)
-        steps = weeks
     else:
-        unit = "day"
-        steps = [d in done for d in clock.days(first, today) if h["weekdays"] >> clock.weekday(d) & 1]
-        if not h["weekdays"] >> clock.weekday(today) & 1:
-            steps.append(False)  # nothing due today, so nothing is pending either: drop it below
-    for i, ok in enumerate(steps):
-        pending = i == len(steps) - 1 and not ok  # the current day or week can still be finished
-        if not pending:
+        due = lambda d: h["weekdays"] >> clock.weekday(d) & 1
+        steps = [True if d in done else None if d in passes else False for d in clock.days(first, last) if due(d)]
+        unfinished = unfinished and due(last)
+    if unfinished and steps and steps[-1] is False:
+        steps.pop()
+    streak = best = 0
+    for ok in steps:
+        if ok is not None:
             streak = streak + 1 if ok else 0
             best = max(best, streak)
+    return streak, best
+
+
+def _progress(h, done, passes, today, start):
+    """Streaks and completion rate from the days it was done."""
+    first = max(min([h["created_day"], *done]), start)
+    streak, best = _streak(h, done, passes, first, today)
     since = max(first, clock.shift(today, -29))
     window = clock.days(since, today)
     if h["per_week"]:
         due = max(1, round(h["per_week"] * len(window) / 7))
     else:
         due = sum(h["weekdays"] >> clock.weekday(d) & 1 for d in window
-                  if d != today or d in done)
+                  if d in done or d != today and d not in passes)
     hits = sum(d in done for d in window if h["per_week"] or h["weekdays"] >> clock.weekday(d) & 1)
     week0 = clock.monday(today)
-    return {"streak": streak, "best": best, "unit_streak": unit,
+    return {"streak": streak, "best": best, "unit_streak": "week" if h["per_week"] else "day",
             "rate": min(1, hits / due) if due else None,
             "week_done": sum(clock.shift(week0, i) in done for i in range(7))}
+
+
+def _worth_protecting(h, done, passes, day, start):
+    """Whether missing `day` would end a streak that is alive until then."""
+    first = max(min([h["created_day"], *done]), start)
+    if h["done"] or h["protected"] or not h["due"] or day > clock.today() or day < first:
+        return False
+    if h["per_week"]:
+        week = {clock.shift(clock.monday(day), i) for i in range(7)}
+        return len(week & done) + len(week & passes) < h["per_week"] and _streak(h, done, passes, first, day)[0] > 0
+    before = clock.shift(day, -1)
+    return before >= first and _streak(h, done, passes, first, before, unfinished=False)[0] > 0
 
 
 def habits(con, uid, day, history=182, archived=False):
@@ -203,7 +225,7 @@ def habits(con, uid, day, history=182, archived=False):
     rows = [dict(r) for r in con.execute(
         "SELECT * FROM habits WHERE user_id=? AND archived<=? ORDER BY archived,sort,id", (uid, int(archived)))]
     today = clock.today()
-    start = min(clock.monday(clock.shift(today, -history)), clock.shift(day, -6))
+    start = min(clock.monday(clock.shift(today, -history)), clock.shift(day, -6), day[:8] + "01")
     follows = {h["metric"] for h in rows if h["kind"] == "auto"}
     data = daily(con, uid, start, max(today, day), all_day_hr=False) if follows & AUTO.keys() else {}
     named = _by_name(con, uid, start, max(today, day)) if follows - AUTO.keys() else {}
@@ -226,7 +248,19 @@ def habits(con, uid, day, history=182, archived=False):
         h["done"] = day in done
         h["due"] = bool(h["per_week"]) or bool(h["weekdays"] >> clock.weekday(day) & 1)
         h["history"] = {d: [round(values.get(d) or 0, 2), d in done] for d in values.keys() | done}
-        h.update(_progress(h, {d for d in done if d <= today}, today, start))
+        done = {d for d in done if d <= today}
+        # A protected day that was done after all does not use up anything.
+        h["passes"], used = [], {}
+        for (d,) in con.execute("SELECT day FROM habit_passes WHERE habit_id=? AND day>=? AND active=1 ORDER BY day",
+                                (h["id"], start)):
+            if d not in done and used.get(d[:7], 0) < PASSES:
+                used[d[:7]] = used.get(d[:7], 0) + 1
+                h["passes"].append(d)
+        passes = set(h["passes"])
+        h.update(_progress(h, done, passes, today, start))
+        h["protected"] = day in passes
+        h["passes_left"] = PASSES - used.get(day[:7], 0)
+        h["can_protect"] = bool(h["passes_left"]) and _worth_protecting(h, done, passes, day, start)
     return rows
 
 

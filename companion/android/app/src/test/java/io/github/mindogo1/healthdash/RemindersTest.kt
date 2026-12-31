@@ -114,6 +114,29 @@ class RemindersTest {
     }
 
     @Test
+    fun skippingAsksToProtectTheStreak() {
+        val c: Context = RuntimeEnvironment.getApplication()
+        val shown = shadowOf(c.getSystemService(NotificationManager::class.java))
+        val today = LocalDate.now().toString()
+        fun set(month: String, left: Int) = Reminders.set(c, JSONArray().put(json(7, 480).put("protect", JSONObject().put("month", month).put("left", left))))
+        fun buttons() = shown.getNotification(7)?.actions?.map { it.title }
+        set(today.take(7), 1)
+        Reminders.skip(c, 7, today)
+        assertEquals(listOf("Protect my streak"), buttons())
+        ReminderReceiver().onReceive(c, shadowOf(shown.getNotification(7).actions[0].actionIntent).savedIntent)
+        assertNull(shown.getNotification(7))
+        assertEquals("protect", Reminders.taps(c).getJSONObject(0).getString("tap"))
+        Reminders.skip(c, 7, today)
+        assertNull(buttons()) // that was the last one
+        set("2020-01", 0) // the app was last open in another month
+        Reminders.skip(c, 7, today)
+        assertEquals(listOf("Protect my streak"), buttons())
+        Reminders.set(c, JSONArray().put(json(7, 480)))
+        Reminders.skip(c, 7, today)
+        assertNull(buttons()) // no streak to protect
+    }
+
+    @Test
     fun remindsAndTakesTheTap() {
         val c: Context = RuntimeEnvironment.getApplication()
         val alarms = shadowOf(c.getSystemService(AlarmManager::class.java))

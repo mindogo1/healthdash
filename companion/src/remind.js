@@ -12,9 +12,11 @@ export function plan(habits, day) {
     // What was logged on the phone since the last sync is in the summary, but not yet in the automatic habit.
     const value = q.kind === 'auto' ? day.summary[q.metric] ?? now.value : now.value;
     const done = !q.at_most && (now.marked || value > 0 && value >= q.target - 1e-9), workout = /^(did|min):/.test(q.metric), once = q.kind === 'check' || workout && q.target === 1 && q.unit === 'sessions';
-    const until = q.at_most ? null : q.per_week && now.week_done >= q.per_week ? shiftDay(day.day, 6 - weekday(day.day)) : done ? day.day : null;
+    const until = now.protected ? day.day : q.at_most ? null : q.per_week && now.week_done >= q.per_week ? shiftDay(day.day, 6 - weekday(day.day)) : done ? day.day : null;
     const tap = q.kind === 'check' || workout && !q.at_most ? 'check' : q.kind === 'count' && q.target <= 20 ? 'count' : q.metric === 'water_ml' ? 'water' : null;
-    return { id: q.id, title: `${q.icon || ''} ${q.name}`.trim(), days: q.per_week ? 127 : q.weekdays, at: minutes(q.remind), until, tap,
+    // Skip today asks whether to protect the streak, if there is one. Weekly habits have other days left.
+    const protect = !q.per_week && now.passes_left != null && (now.streak > 0 || now.can_protect) ? { month: day.day.slice(0, 7), left: now.passes_left } : null;
+    return { id: q.id, protect, title: `${q.icon || ''} ${q.name}`.trim(), days: q.per_week ? 127 : q.weekdays, at: minutes(q.remind), until, tap,
       text: once ? 'Time for your habit' : `Goal: ${q.at_most ? 'at most' : 'at least'} ${num(q.target)} ${q.unit || ''}`.trim(),
       button: { check: 'Done', count: `+1 ${q.unit || ''}`.trim(), water: `+${DRINK} ml` }[tap] || null };
   });
@@ -46,6 +48,7 @@ export function reminders({ plugin, store, app, clock = () => new Date() }) {
     for (const t of (await plugin.taps()).taps) {
       try {
         if (t.tap === 'water') await app.api('water', 'POST', { ml: DRINK, at: new Date(t.at).toISOString() });
+        else if (t.tap === 'protect') await app.api(`habits/${t.id}/protect`, 'POST', { date: t.date, on: true });
         else {
           const had = app.local(`day?date=${t.date}`)?.habits.find(q => q.id === t.id)?.value || 0;
           await app.api(`habits/${t.id}/log`, 'POST', { date: t.date, value: t.tap === 'count' ? had + 1 : 1 });

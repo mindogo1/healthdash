@@ -201,11 +201,11 @@ export function heatmap(habit, today, weeks = 26) {
     const day = shift(start, i);
     if (day > today) break;
     const [value, done] = habit.history[day] || [0, false];
-    const due = habit.per_week || habit.weekdays >> (i % 7) & 1, part = near(habit, value, done);
+    const due = habit.per_week || habit.weekdays >> (i % 7) & 1, safe = habit.passes?.includes(day), part = safe ? null : near(habit, value, done);
     const rect = s('rect', { x: Math.floor(i / 7) * step + .5, y: (i % 7) * step + .5, width: cell - 1, height: cell - 1, rx: 3,
-      class: done ? 'y' : value ? 'p' : due ? '' : 'off', css: part == null ? {} : { '--part': part } });
+      class: done ? 'y' : safe ? 's' : value ? 'p' : due ? '' : 'off', css: part == null ? {} : { '--part': part } });
     rect.addEventListener('pointermove', e => showTip(e.clientX, e.clientY, dayName(day),
-      [{ color: 'var(--accent)', value: habit.kind === 'check' ? (done ? 'Done' : due ? 'Not done' : 'Day off') : `${n(value, 1)} of ${habit.at_most ? 'at most ' : ''}${n(habit.target, 1)} ${habit.unit}${done && habit.kind === 'auto' && !habit.at_most && value < habit.target ? ', marked by hand' : ''}` }]));
+      [{ color: 'var(--accent)', value: (habit.kind === 'check' ? (done ? 'Done' : due ? 'Not done' : 'Day off') : `${n(value, 1)} of ${habit.at_most ? 'at most ' : ''}${n(habit.target, 1)} ${habit.unit}${done && habit.kind === 'auto' && !habit.at_most && value < habit.target ? ', marked by hand' : ''}`) + (safe ? ', streak protected' : '') }]));
     rect.addEventListener('pointerleave', hideTip);
     svg.append(rect);
   }

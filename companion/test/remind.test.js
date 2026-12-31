@@ -32,6 +32,9 @@ test('buttons, and habits without reminders', () => {
   assert.deepEqual([stretch().button, stretch().text, stretch().until], ['Done', 'Time for your habit', null]);
   assert.equal(stretch({ marked: true }).until, '2026-12-29');
   assert.equal(stretch({ metric: 'min:stretching', unit: 'min', target: 10 }).text, 'Goal: at least 10 min');
+  assert.equal(one({ protected: true }).until, '2026-12-29');
+  assert.deepEqual(one({ streak: 4, passes_left: 1 }).protect, { month: '2026-12', left: 1 });
+  assert.deepEqual([one({ streak: 0, passes_left: 2 }).protect, one({ streak: 4 }).protect, one({ streak: 4, passes_left: 2, per_week: 3 }).protect], [null, null, null]);
   assert.equal(plan([habit({ remind: null }), habit({ archived: 1 })], day([])).length, 0);
 });
 
@@ -62,9 +65,9 @@ test('the phone is told only of changes, and permission is asked once', async ()
 
 test('taps are logged once, on the day they were for', async () => {
   const p = phone([habit(), habit({ id: 2, kind: 'count', value: 3 })]);
-  p.taps = [{ id: 1, tap: 'check', date: '2026-12-28', at: 1 }, { id: 2, tap: 'count', date: '2026-12-29', at: 2 }, { id: 3, tap: 'water', date: '2026-12-29', at: 3 }];
-  assert.deepEqual(await Promise.all([p.remind.take(), p.remind.take()]), [3, 3]);
-  assert.deepEqual(p.posts, [['habits/1/log', { date: '2026-12-28', value: 1 }], ['habits/2/log', { date: '2026-12-29', value: 4 }], ['water', { ml: 250, at: new Date(3).toISOString() }]]);
+  p.taps = [{ id: 1, tap: 'check', date: '2026-12-28', at: 1 }, { id: 2, tap: 'count', date: '2026-12-29', at: 2 }, { id: 3, tap: 'water', date: '2026-12-29', at: 3 }, { id: 1, tap: 'protect', date: '2026-12-29', at: 4 }];
+  assert.deepEqual(await Promise.all([p.remind.take(), p.remind.take()]), [4, 4]);
+  assert.deepEqual(p.posts, [['habits/1/log', { date: '2026-12-28', value: 1 }], ['habits/2/log', { date: '2026-12-29', value: 4 }], ['water', { ml: 250, at: new Date(3).toISOString() }], ['habits/1/protect', { date: '2026-12-29', on: true }]]);
   assert.equal(await p.remind.take(), 0);
   p.taps = [{ id: 1, tap: 'check', date: '2026-12-29', at: 4 }];
   p.refuse = () => { throw new Error('storage full'); };

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.12.0
+
+- Protect my streak: a habit you cannot do on a day keeps its streak. The day does not count as done, but does not end
+  the streak either. Twice a month for each habit, on Today, also for a day you missed earlier
+- Fixed: Today showed streaks of more than about a month as too short
+- On the phone this needs version 1.10.0 of the app, which also offers it after Skip today on a reminder
+
 ## 2.11.0
 
 - Automatic habits can be marked as done by hand, for when you forgot to start the workout on your watch: tap the circle

@@ -487,16 +487,16 @@ def ui_app(phones_only=False):
         today = clock.today()
         end = today if day >= clock.shift(today, -6) else clock.shift(day, 3)
         week = clock.days(clock.shift(end, -6), end)
-        habit_rows = stats.habits(con, g.uid, day, history=30)
+        habit_rows = stats.habits(con, g.uid, day)
         strip = []
         for d in week:
             # Days before a habit existed count only where something was logged afterwards.
             due = [h for h in habit_rows if not h["per_week"] and h["weekdays"] >> clock.weekday(d) & 1
-                   and (h["created_day"] <= d or h["history"].get(d))]
+                   and (h["created_day"] <= d or h["history"].get(d)) and d not in h["passes"]]
             strip.append({"day": d, "due": len(due),
                           "done": sum(h["history"].get(d, [0, False])[1] for h in due)})
         for h in habit_rows:
-            del h["history"]
+            del h["history"], h["passes"]
         summary = stats.daily(con, g.uid, day, day)[day]
         last = {}
         for kind in ("weight", "body_fat"):
@@ -861,6 +861,22 @@ def ui_app(phones_only=False):
             con.execute("INSERT INTO habit_logs (habit_id,day,value,edited) VALUES (?,?,?,?) "
                         "ON CONFLICT DO UPDATE SET value=excluded.value, edited=excluded.edited "
                         "WHERE excluded.edited>=habit_logs.edited", (hid, day, value, made_at()))
+        return jsonify(ok=True)
+
+    @app.post("/api/habits/<int:hid>/protect")
+    def protect_streak(hid):
+        data = body()
+        day, active = a_day(data.get("date")), bool(data.get("on"))
+        if day > clock.today():
+            raise Bad("That day has not happened yet.")
+        with db.tx() as con:
+            own_habit(con, hid)
+            h = next(h for h in stats.habits(con, g.uid, day, history=30, archived=True) if h["id"] == hid)
+            if active and not h["done"] and not h["protected"] and not h["passes_left"]:
+                raise Bad(f"The streak of {h['name']} was already protected {stats.PASSES} times in that month.")
+            con.execute("INSERT INTO habit_passes (habit_id,day,active,edited) VALUES (?,?,?,?) "
+                        "ON CONFLICT DO UPDATE SET active=excluded.active, edited=excluded.edited "
+                        "WHERE excluded.edited>=habit_passes.edited", (hid, day, int(active), made_at()))
         return jsonify(ok=True)
 
     # -- connections --

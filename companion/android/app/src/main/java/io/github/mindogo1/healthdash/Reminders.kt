@@ -35,6 +35,8 @@ private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 /** A reminder put off until later, and the day it was for: past midnight that is the day before. */
 class Snooze(val day: LocalDate, val until: Instant)
 
+private const val PASSES = 2 // a month, like in stats.py
+
 /** The reminders of one habit, as companion/src/remind.js makes them. done: days ticked off or skipped on a reminder. */
 class Rule(json: JSONObject, private val done: Set<LocalDate> = emptySet(), snooze: Snooze? = null) {
     val id = json.getInt("id")
@@ -43,6 +45,11 @@ class Rule(json: JSONObject, private val done: Set<LocalDate> = emptySet(), snoo
     val tap: String? = if (json.isNull("tap")) null else json.getString("tap")
     val button: String? = if (json.isNull("button")) null else json.getString("button")
     private val days = json.getInt("days")
+    private val protect = json.optJSONObject("protect")
+
+    /** How often the streak can still be protected in a month, as far as the app knew when it was last open. */
+    fun passes(month: String) = protect?.let { if (it.getString("month") == month) it.getInt("left") else PASSES } ?: 0
+
     private val at = json.getJSONArray("at").let { a -> (0 until a.length()).map { a.getInt(it) } }
     private val until = if (json.isNull("until")) null else LocalDate.parse(json.getString("until"))
 
@@ -82,6 +89,7 @@ object Reminders {
     const val DUE = "io.github.mindogo1.healthdash.DUE"
     const val TAP = "io.github.mindogo1.healthdash.TAP"
     private const val LATE_MS = 60 * 60_000L // after the phone was off: older ones are not worth showing any more
+    private const val ASK_MS = 30 * 60_000L
     private const val TEST = -1
     private val SNOOZE = listOf(15 to "15 min", 60 to "1 hour", 180 to "3 hours") // Android shows three buttons at most
 
@@ -110,8 +118,14 @@ object Reminders {
         schedule(c, Instant.now())
     }
 
-    @Synchronized fun skip(c: Context, id: Int, date: String) =
+    @Synchronized fun skip(c: Context, id: Int, date: String) {
         remember(c, "skips", JSONObject().put("id", id).put("date", date)) { true }
+        val rule = rules(c).find { it.id == id } ?: return
+        val month = date.take(7)
+        val left = rule.passes(month) - taps(c).objects().count { it.getInt("id") == id && it.getString("tap") == "protect" && it.getString("date").startsWith(month) }
+        if (left > 0) post(c, rule, "Skipped. Protect your streak? $left left this month",
+            listOf("Protect my streak" to press(c, id, "protect", date)), silent = true, forMs = ASK_MS)
+    }
 
     @Synchronized fun snooze(c: Context, id: Int, date: String, minutes: Int) =
         remember(c, "snoozes", JSONObject().put("id", id).put("date", date).put("until", System.currentTimeMillis() + minutes * 60_000L)) { it.getInt("id") != id }
@@ -197,8 +211,8 @@ object Reminders {
     }
 
     @SuppressLint("MissingPermission") // without it Android shows nothing; the card in Settings says so
-    private fun post(c: Context, rule: Rule, text: String, buttons: List<Pair<String, PendingIntent>>, silent: Boolean = false) {
-        val out = build(c, rule.id, rule.title, text).setOnlyAlertOnce(silent)
+    private fun post(c: Context, rule: Rule, text: String, buttons: List<Pair<String, PendingIntent>>, silent: Boolean = false, forMs: Long = 0) {
+        val out = build(c, rule.id, rule.title, text).setOnlyAlertOnce(silent).setTimeoutAfter(forMs)
         for ((label, press) in buttons) out.addAction(0, label, press)
         notifications(c).notify(rule.id, out.build())
     }

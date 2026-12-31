@@ -320,6 +320,59 @@ def test_automatic_habit_can_be_marked_by_hand(user, api):
     assert h["done"] and not h["marked"] and h["value"] == 15
 
 
+def protect(api, hid, day, on=True):
+    return api.post(f"/api/habits/{hid}/protect", json={"date": day, "on": on}).status_code
+
+
+def test_streak_can_be_protected_twice_a_month(api):
+    hid = habit(api)
+    look = lambda d="2026-03-20": api.get(f"/api/day?date={d}").get_json()["habits"][0]
+    assert not look()["can_protect"]  # no streak yet
+    log(api, hid, "2026-03-14", "2026-03-15", "2026-03-17", "2026-03-19")
+    assert only(api)["streak"] == 1 and look()["can_protect"]
+    assert look("2026-03-16")["can_protect"] and not look("2026-03-15")["can_protect"]
+    assert protect(api, hid, "2026-03-16") == 200
+    h = only(api)
+    assert (h["streak"], h["best"], h["passes"], h["passes_left"]) == (1, 3, ["2026-03-16"], 1)
+    assert protect(api, hid, "2026-03-18") == 200
+    assert only(api)["streak"] == 4 and only(api)["rate"] == 1  # the protected days count neither way
+    assert protect(api, hid, "2026-03-20") == 400 and protect(api, hid, "2026-03-21") == 400
+    d = api.get("/api/day?date=2026-03-18").get_json()
+    assert d["habits"][0]["protected"] and {q["day"]: (q["done"], q["due"]) for q in d["strip"]}["2026-03-18"] == (0, 0)
+    log(api, hid, "2026-03-18")  # done after all: the pass is free again
+    assert only(api)["passes_left"] == 1 and protect(api, hid, "2026-03-20") == 200
+    assert only(api)["streak"] == 5
+    log(api, hid, "2026-03-18", value=0)  # three on paper, two count: the earliest
+    assert only(api)["passes"] == ["2026-03-16", "2026-03-18"]
+    assert protect(api, hid, "2026-03-16", on=False) == 200
+    assert only(api)["passes"] == ["2026-03-18", "2026-03-20"] and only(api)["streak"] == 2
+
+
+def test_long_streak_is_the_same_on_today(api):
+    hid = habit(api)
+    log(api, hid, *clock.days("2025-12-01", "2026-03-20"))
+    assert api.get("/api/day").get_json()["habits"][0]["streak"] == only(api)["streak"] == 110
+
+
+def test_protecting_two_missed_days_in_a_row(api):
+    hid = habit(api)
+    log(api, hid, "2026-03-16", "2026-03-17")
+    can = lambda: [api.get(f"/api/day?date=2026-03-{d}").get_json()["habits"][0]["can_protect"] for d in (18, 19, 20)]
+    assert can() == [True, False, False] and only(api)["streak"] == 0
+    protect(api, hid, "2026-03-18")
+    assert can() == [False, True, False]
+    protect(api, hid, "2026-03-19")
+    assert only(api)["streak"] == 2 and can() == [False, False, False]
+
+
+def test_protecting_a_weekly_habit(api):
+    hid = habit(api, per_week=2)
+    log(api, hid, "2026-03-03", "2026-03-04", "2026-03-10")  # one short in the second week
+    assert only(api)["streak"] == 0
+    assert protect(api, hid, "2026-03-14") == 200
+    assert only(api)["streak"] == 1 and api.get("/api/day").get_json()["habits"][0]["can_protect"]
+
+
 def test_marks_survive_changing_how_a_habit_is_tracked(user, api):
     send(user["id"], exercise=[watch(71, "2026-03-10T07:00:00+02:00", "2026-03-10T07:15:00+02:00", "a", duration_seconds=900)])
     base = {"name": "Stretch", "weekdays": 127}

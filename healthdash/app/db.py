@@ -161,6 +161,16 @@ MIGRATIONS = [
     """
     ALTER TABLE habit_logs ADD COLUMN hand INTEGER NOT NULL DEFAULT 0;
     """,
+    # Days on which the streak of a habit is protected. Only stats.PASSES a month count.
+    """
+    CREATE TABLE habit_passes (
+        habit_id INTEGER NOT NULL REFERENCES habits(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        active INTEGER NOT NULL,
+        edited REAL NOT NULL,
+        PRIMARY KEY (habit_id, day)
+    );
+    """,
 ]
 
 DEFAULTS = {

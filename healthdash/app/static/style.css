@@ -96,13 +96,16 @@ main.busy { opacity: .55; transition: opacity .15s .15s; }
 .stepper .val.part { color: var(--ink); } .stepper .val.on { background: var(--accent); color: var(--accent-ink); }
 .check.part { border-color: transparent; } .check.part::before { inset: -2px; }
 span.check { border-style: dashed; } span.check.on { border-style: solid; }
+.protect { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; margin: 2px 0 -4px; padding: 0 8px 0 0; border: 0; background: none; color: var(--ink-2); font-size: 13px; text-align: left; }
+.protect svg { width: 16px; height: 16px; flex: none; } .protect:hover, .protect[aria-pressed=true] { color: var(--accent); }
+.protect[aria-pressed=true] { font-weight: 600; } .protect[aria-pressed=true] path { fill: var(--accent-wash); }
 .stepper { display: flex; align-items: center; gap: 4px; }
 .stepper button { width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: none; font-size: 19px; line-height: 1; }
 .stepper button:hover { background: var(--sunken); }
 .stepper .val { min-width: 62px; text-align: center; }
 .off { opacity: .55; }
 .heat { display: block; width: 100%; height: auto; max-width: 480px; }
-.heat rect { fill: var(--sunken); } .heat rect.y { fill: var(--accent); } .heat rect.p { fill: var(--accent); opacity: calc(.22 + .48 * var(--part, .3)); } .heat rect.off { fill: none; stroke: var(--line); opacity: 1; }
+.heat rect { fill: var(--sunken); } .heat rect.y { fill: var(--accent); } .heat rect.p { fill: var(--accent); opacity: calc(.22 + .48 * var(--part, .3)); } .heat rect.s { fill: var(--accent-wash); stroke: var(--accent); } .heat rect.off { fill: none; stroke: var(--line); opacity: 1; }
 .facts { display: flex; gap: 22px; flex-wrap: wrap; margin: 12px 0; }
 .facts b { display: block; font-size: 19px; font-weight: 640; line-height: 1.25; }
 .facts span { color: var(--ink-2); font-size: 13px; }

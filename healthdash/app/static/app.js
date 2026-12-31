@@ -10,6 +10,7 @@ let ctx, loads = 0;
 
 const icon = d => s('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d }));
 const tick = () => icon('M5 12.5l4.5 4.5L19 7.5');
+const shield = () => icon('M12 3l7 3v5c0 4.6-3 8.3-7 10-4-1.7-7-5.4-7-10V6z');
 const PAGES = {
   today: ['Today', 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', today],
   habits: ['Habits', 'M4 6l2 2 3-3M4 13l2 2 3-3M4 20l2 2 3-3M13 6h7M13 13h7M13 20h7', habits],
@@ -119,12 +120,12 @@ async function today(params) {
   const weight = d.last.weight;
 
   const due = d.habits.filter(q => q.due), rest = d.habits.filter(q => !q.due);
-  const done = due.filter(q => q.done).length;
+  const done = due.filter(q => q.done).length, count = due.filter(q => q.done || !q.protected).length;
   return [
     ...dayHead('today', d),
     h('div', { class: 'cols today' },
       h('div', { class: 'stack' },
-        card('Habits', due.length ? h('span', { class: 'muted' }, `${done} of ${due.length} done`) : null,
+        card('Habits', count ? h('span', { class: 'muted' }, `${done} of ${count} done`) : null,
           due.map(q => habitRow(q, day)),
           !d.habits.length && h('div', { class: 'stack' }, h('p', { class: 'empty' }, 'No habits yet. Add one to tick off, count, or have filled in from your health data.'),
             h('div', {}, h('button', { class: 'btn', onclick: () => F.habitForm(ctx, render) }, 'Add a habit'))),
@@ -188,7 +189,9 @@ function habitRow(q, day) {
   const session = q.unit === 'sessions' && q.target === 1;
   const detail = [session ? '' : q.kind === 'auto' ? `${n(q.value, 1)} of ${goal}` : q.kind === 'count' ? `Goal ${goal}` : '', q.marked && 'marked by hand', streak].filter(Boolean).join(', ').replace(/^m/, 'M');
   return h('div', { class: 'habit' }, h('span', { class: 'emoji', 'aria-hidden': 'true' }, q.icon || '•'),
-    h('div', { class: 'grow' }, h('div', { class: 'name' }, q.name), detail && h('div', { class: 'muted small' }, detail)), control);
+    h('div', { class: 'grow' }, h('div', { class: 'name' }, q.name), detail && h('div', { class: 'muted small' }, detail),
+      !q.done && (q.protected || q.can_protect) && h('button', { class: 'protect', 'aria-pressed': String(q.protected), onclick: () => act(`habits/${q.id}/protect`, 'POST', { date: day, on: !q.protected }) },
+        shield(), q.protected ? 'Streak protected' : `Protect my streak (${q.passes_left} left)`)), control);
 }
 
 function activityRow(a) {

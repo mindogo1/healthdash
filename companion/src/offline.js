@@ -9,7 +9,7 @@
    - Changed in both places: HealthDash keeps the newest change. Deleted there: it stays deleted.
    No DOM and no plugins in here, so that all of it can be tested. */
 
-const LOG = /^(water|food|activities|body|sleep|habits\/\d+\/log)$/;
+const LOG = /^(water|food|activities|body|sleep|habits\/\d+\/(log|protect))$/;
 const OWN_ID = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const OWN_ROW = new RegExp(`^(water|food|activities|sleep)/(${OWN_ID})$`);
 const ROW = /^(water|food|activities|sleep)\/(\d+)$/;
@@ -393,13 +393,16 @@ export function withOutbox(d, queue, types) {
     else {
       const h = d.habits.find(q => q.id === +e.path.split('/')[1]);
       if (!h) continue;
-      const was = h.done;
-      if (h.kind === 'auto') { // marked by hand: what the health data says stays
+      const was = h.done, counts = () => h.done || !h.protected, due = counts();
+      if (/protect$/.test(e.path)) {
+        const on = !!e.data.on;
+        if (on !== !!h.protected) { h.protected = on; h.passes_left += on ? -1 : 1; h.can_protect = !on; }
+      } else if (h.kind === 'auto') { // marked by hand: what the health data says stays
         const own = habitDone(h, h.value);
         h.marked = num(e.data.value) > 0 && !own; h.done = own || h.marked;
       } else { h.value = num(e.data.value); h.done = habitDone(h, h.value); }
       const box = d.strip.find(q => q.day === d.day);
-      if (box && !h.per_week && h.due) box.done += h.done - was;
+      if (box && !h.per_week && h.due) { box.done += h.done - was; box.due += counts() - due; }
       if (h.per_week) h.week_done += h.done - was;
     }
   }
@@ -420,5 +423,5 @@ export function blankDay(near, day, today) {
   }
   const sameWeek = shiftDay(day, -weekday(day)) === shiftDay(near.day, -weekday(near.day));
   return { day, today, strip, summary: { day, active_min: 0, workouts: 0 }, last: copy(near.last), activities: [], water: [], food: [], sleep: [],
-    habits: near.habits.map(h => ({ ...h, value: 0, done: false, marked: false, due: !!h.per_week || !!(h.weekdays >> weekday(day) & 1), week_done: sameWeek ? h.week_done : 0 })) };
+    habits: near.habits.map(h => ({ ...h, value: 0, done: false, marked: false, protected: false, can_protect: false, due: !!h.per_week || !!(h.weekdays >> weekday(day) & 1), week_done: sameWeek ? h.week_done : 0 })) };
 }

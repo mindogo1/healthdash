@@ -39,7 +39,7 @@ const WHAT = { water: d => `Water, ${d.ml} ml`, food: d => d.name, activities: d
 function describe(e) {
   const kind = e.path.split('/')[0], when = e.data?.at || e.data?.end || e.data?.date;
   const q = kind === 'habits' && habitOf(+e.path.split('/')[1]);
-  const what = q ? `${q.name}: ${q.kind === 'count' ? e.data.value : e.data.value ? 'done' : 'not done'}` : e.method === 'DELETE' ? `Delete ${{ water: 'water', food: 'food', activities: 'a workout', sleep: 'sleep' }[kind]}` : `${e.method === 'PUT' ? 'Edit: ' : ''}${WHAT[kind](e.data)}`;
+  const what = q && /protect$/.test(e.path) ? `${q.name}: streak ${e.data.on ? '' : 'not '}protected` : q ? `${q.name}: ${q.kind === 'count' ? e.data.value : e.data.value ? 'done' : 'not done'}` : e.method === 'DELETE' ? `Delete ${{ water: 'water', food: 'food', activities: 'a workout', sleep: 'sleep' }[kind]}` : `${e.method === 'PUT' ? 'Edit: ' : ''}${WHAT[kind](e.data)}`;
   return [what, when ? (kind === 'habits' ? dayName(when) : new Date(when).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : clockTime(e.made / 1000)];
 }
 
