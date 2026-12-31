@@ -32,8 +32,11 @@ import org.json.JSONObject
 
 private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
-/** The reminders of one habit, as companion/src/remind.js makes them. done: days ticked off on a reminder. */
-class Rule(json: JSONObject, private val done: Set<LocalDate> = emptySet()) {
+/** A reminder put off until later, and the day it was for: past midnight that is the day before. */
+class Snooze(val day: LocalDate, val until: Instant)
+
+/** The reminders of one habit, as companion/src/remind.js makes them. done: days ticked off or skipped on a reminder. */
+class Rule(json: JSONObject, private val done: Set<LocalDate> = emptySet(), snooze: Snooze? = null) {
     val id = json.getInt("id")
     val title: String = json.getString("title")
     val text: String = json.getString("text")
@@ -43,23 +46,34 @@ class Rule(json: JSONObject, private val done: Set<LocalDate> = emptySet()) {
     private val at = json.getJSONArray("at").let { a -> (0 until a.length()).map { a.getInt(it) } }
     private val until = if (json.isNull("until")) null else LocalDate.parse(json.getString("until"))
 
-    fun on(day: LocalDate, zone: ZoneId): List<Instant> =
-        if (days shr (day.dayOfWeek.value - 1) and 1 == 0 || day in done || until != null && day <= until) emptyList()
-        else at.map { day.atTime(LocalTime.of(it / 60, it % 60)).atZone(zone).toInstant() }
+    fun open(day: LocalDate) = days shr (day.dayOfWeek.value - 1) and 1 == 1 && day !in done && (until == null || day > until)
+
+    /** Null once the habit is done after all. */
+    val snoozed = snooze?.takeIf { open(it.day) }
+
+    /** While a reminder is put off, the others of the habit wait too. */
+    fun on(day: LocalDate, zone: ZoneId): List<Instant> = if (!open(day)) emptyList()
+        else at.map { day.atTime(LocalTime.of(it / 60, it % 60)).atZone(zone).toInstant() }.filter { snoozed == null || it > snoozed.until }
 }
 
 /** The first reminder after a moment. Two weeks ahead is enough: every rule comes back within one. */
 fun List<Rule>.next(after: Instant, zone: ZoneId): Pair<Instant, Rule>? {
     val today = after.atZone(zone).toLocalDate()
-    for (i in 0L..14L) flatMap { r -> r.on(today.plusDays(i), zone).filter { it > after }.map { it to r } }.minByOrNull { it.first }?.let { return it }
-    return null
+    val regular = (0L..14L).firstNotNullOfOrNull { i ->
+        flatMap { r -> r.on(today.plusDays(i), zone).filter { it > after }.map { it to r } }.minByOrNull { it.first }
+    }
+    val snoozed = mapNotNull { r -> r.snoozed?.until?.takeIf { it > after }?.let { it to r } }
+    return (snoozed + listOfNotNull(regular)).minByOrNull { it.first }
 }
 
 /** What came due after from, up to and including to, with the day it was for. Each habit at most once. */
 fun List<Rule>.due(from: Instant, to: Instant, zone: ZoneId): List<Pair<Rule, LocalDate>> {
     if (from >= to) return emptyList()
     val days = generateSequence(to.atZone(zone).toLocalDate()) { it.minusDays(1) }.takeWhile { it >= from.atZone(zone).toLocalDate() }.toList()
-    return mapNotNull { r -> days.firstOrNull { d -> r.on(d, zone).any { it > from && it <= to } }?.let { r to it } }
+    fun Instant.isDue() = this > from && this <= to
+    return mapNotNull { r ->
+        (days.firstOrNull { d -> r.on(d, zone).any { it.isDue() } } ?: r.snoozed?.takeIf { it.until.isDue() }?.day)?.let { r to it }
+    }
 }
 
 /** One alarm at a time: when it goes off, what is due is shown and the next is set. Works with the app closed. */
@@ -69,6 +83,7 @@ object Reminders {
     const val TAP = "io.github.mindogo1.healthdash.TAP"
     private const val LATE_MS = 60 * 60_000L // after the phone was off: older ones are not worth showing any more
     private const val TEST = -1
+    private val SNOOZE = listOf(15 to "15 min", 60 to "1 hour", 180 to "3 hours") // Android shows three buttons at most
 
     private fun store(c: Context) = c.getSharedPreferences("reminders", Context.MODE_PRIVATE)
     private fun flags(extra: Int) = extra or PendingIntent.FLAG_IMMUTABLE
@@ -77,10 +92,34 @@ object Reminders {
     fun taps(c: Context) = JSONArray(store(c).getString("taps", "[]"))
 
     private fun rules(c: Context): List<Rule> {
-        val ticked = taps(c).objects().filter { it.getString("tap") == "check" }
+        val ticked = taps(c).objects().filter { it.getString("tap") == "check" } + list(c, "skips")
+        val snoozes = list(c, "snoozes")
         return JSONArray(store(c).getString("rules", "[]")).objects().map { r ->
-            Rule(r, ticked.filter { it.getInt("id") == r.getInt("id") }.map { LocalDate.parse(it.getString("date")) }.toSet())
+            val id = r.getInt("id")
+            Rule(r, ticked.filter { it.getInt("id") == id }.map { LocalDate.parse(it.getString("date")) }.toSet(),
+                snoozes.find { it.getInt("id") == id }?.let { Snooze(LocalDate.parse(it.getString("date")), Instant.ofEpochMilli(it.getLong("until"))) })
         }
+    }
+
+    // What was put off or skipped stays on the phone. A few days are enough, and one snooze a habit.
+    private fun list(c: Context, key: String) = JSONArray(store(c).getString(key, "[]")).objects()
+    private fun remember(c: Context, key: String, entry: JSONObject, keep: (JSONObject) -> Boolean) {
+        val left = list(c, key).filter { keep(it) && LocalDate.parse(it.getString("date")) >= LocalDate.now().minusDays(2) }
+        store(c).edit(commit = true) { putString(key, JSONArray(left + entry).toString()) }
+        notifications(c).cancel(entry.getInt("id"))
+        schedule(c, Instant.now())
+    }
+
+    @Synchronized fun skip(c: Context, id: Int, date: String) =
+        remember(c, "skips", JSONObject().put("id", id).put("date", date)) { true }
+
+    @Synchronized fun snooze(c: Context, id: Int, date: String, minutes: Int) =
+        remember(c, "snoozes", JSONObject().put("id", id).put("date", date).put("until", System.currentTimeMillis() + minutes * 60_000L)) { it.getInt("id") != id }
+
+    /** The same reminder, without a sound, now asking for how long. */
+    @Synchronized fun askHowLong(c: Context, id: Int, date: String) {
+        val rule = rules(c).find { it.id == id } ?: return notifications(c).cancel(id)
+        post(c, rule, "Remind me again in", SNOOZE.map { (minutes, label) -> label to press(c, id, "snooze", date, minutes) }, silent = true)
     }
 
     fun next(c: Context) = rules(c).next(Instant.now(), ZoneId.systemDefault())
@@ -90,7 +129,7 @@ object Reminders {
         store(c).edit(commit = true) { putString("rules", rules.toString()) }
         // Done in the meantime, or no longer wanted.
         val today = LocalDate.now()
-        val open = rules(c).filter { it.on(today, ZoneId.systemDefault()).isNotEmpty() }.map { it.id }
+        val open = rules(c).filter { it.open(today) || it.snoozed != null }.map { it.id }
         (before - open.toSet()).forEach { notifications(c).cancel(it) }
         schedule(c, Instant.now())
     }
@@ -113,7 +152,10 @@ object Reminders {
 
     @Synchronized fun forget(c: Context, at: Long?) {
         val left = if (at == null) emptyList() else taps(c).objects().filter { it.getLong("at") != at }
-        store(c).edit(commit = true) { putString("taps", JSONArray(left).toString()) }
+        store(c).edit(commit = true) {
+            putString("taps", JSONArray(left).toString())
+            if (at == null) remove("skips").remove("snoozes") // the phone was disconnected
+        }
     }
 
     private fun schedule(c: Context, now: Instant) {
@@ -143,12 +185,21 @@ object Reminders {
             .setCategory(NotificationCompat.CATEGORY_REMINDER).setPriority(NotificationCompat.PRIORITY_HIGH)
     }
 
-    @SuppressLint("MissingPermission") // without it Android shows nothing; the card in Settings says so
+    /** A button. The address keeps those of one reminder apart: Android does not look at the extras. */
+    private fun press(c: Context, id: Int, tap: String, date: String, minutes: Int = 0) = PendingIntent.getBroadcast(c, id,
+        Intent(TAP, Uri.fromParts("habit", "$id/$tap/$minutes", null), c, ReminderReceiver::class.java)
+            .putExtra("id", id).putExtra("tap", tap).putExtra("date", date).putExtra("minutes", minutes), flags(PendingIntent.FLAG_UPDATE_CURRENT))
+
     private fun show(c: Context, rule: Rule, day: LocalDate) {
-        val out = build(c, rule.id, rule.title, rule.text)
-        if (rule.tap != null) out.addAction(0, rule.button, PendingIntent.getBroadcast(c, rule.id,
-            Intent(TAP, null, c, ReminderReceiver::class.java).putExtra("id", rule.id).putExtra("tap", rule.tap).putExtra("date", day.toString()),
-            flags(PendingIntent.FLAG_UPDATE_CURRENT)))
+        val date = day.toString()
+        post(c, rule, rule.text, listOfNotNull(rule.tap?.let { rule.button.orEmpty() to press(c, rule.id, it, date) },
+            "Snooze" to press(c, rule.id, "later", date), (if (day == LocalDate.now()) "Skip today" else "Skip") to press(c, rule.id, "skip", date)))
+    }
+
+    @SuppressLint("MissingPermission") // without it Android shows nothing; the card in Settings says so
+    private fun post(c: Context, rule: Rule, text: String, buttons: List<Pair<String, PendingIntent>>, silent: Boolean = false) {
+        val out = build(c, rule.id, rule.title, text).setOnlyAlertOnce(silent)
+        for ((label, press) in buttons) out.addAction(0, label, press)
         notifications(c).notify(rule.id, out.build())
     }
 
@@ -156,12 +207,18 @@ object Reminders {
     fun test(c: Context) = notifications(c).notify(TEST, build(c, TEST, "Test reminder", "Your habit reminders will look like this").build())
 }
 
-/** The alarm, the button on a reminder, and what makes Android forget or shift alarms: a restart, an update, the clock. */
+/** The alarm, the buttons on a reminder, and what makes Android forget or shift alarms: a restart, an update, the clock. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Reminders.TAP)
-            Reminders.tap(context, intent.getIntExtra("id", 0), intent.getStringExtra("tap") ?: return, intent.getStringExtra("date") ?: return)
-        else Reminders.fire(context)
+        if (intent.action != Reminders.TAP) return Reminders.fire(context)
+        val id = intent.getIntExtra("id", 0)
+        val date = intent.getStringExtra("date") ?: return
+        when (val tap = intent.getStringExtra("tap") ?: return) {
+            "later" -> Reminders.askHowLong(context, id, date)
+            "snooze" -> Reminders.snooze(context, id, date, intent.getIntExtra("minutes", 15))
+            "skip" -> Reminders.skip(context, id, date)
+            else -> Reminders.tap(context, id, tap, date)
+        }
     }
 }
 
