@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.11.0
+
+- Automatic habits can be marked as done by hand, for when you forgot to start the workout on your watch: tap the circle
+  on Today, also on an earlier day. Tap again to take it back. This does not add a workout
+- A habit that follows one kind of workout can track just that you did it, how long, or how many times a day
+- Reminders of such a habit have a Done button
+- On the phone this needs version 1.8.0 of the app
+
 ## 2.10.0
 
 - An automatic habit can follow one kind of workout, such as Stretching, by times or by minutes. Under Follows you find

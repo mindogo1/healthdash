@@ -154,6 +154,7 @@ export function habitForm(ctx, done, habit) {
   const kinds = Object.fromEntries(Object.entries(ctx.auto).filter(([k]) => k.startsWith('did:')).map(([k, v]) => [k, v[0]]));
   const data = Object.fromEntries(Object.entries(ctx.auto).filter(([k]) => !/^(did|min):/.test(k)).map(([k, v]) => [k, v[0]]));
   const workout = () => parts.metric.input.value.startsWith('did:');
+  const once = () => parts.kind.input.value === 'auto' && workout() && parts.measure.input.value === 'once';
   const metric = () => workout() && parts.measure.input.value === 'min' ? parts.metric.input.value.replace('did:', 'min:') : parts.metric.input.value;
   const cell = f => { const node = field(f); node.input = node.querySelector('input,select'); return node; };
   const parts = {
@@ -162,7 +163,8 @@ export function habitForm(ctx, done, habit) {
       options: { check: 'I tick it off', count: 'I count something', auto: 'Automatically, from my health data' } }),
     metric: cell({ key: 'metric', label: 'Follows', type: 'select', value: x.metric?.replace(/^min:/, 'did:'), onchange: follow,
       options: Object.keys(kinds).length ? { 'Health data': data, 'One kind of workout': kinds } : data }),
-    measure: cell({ key: 'measure', label: 'Count', type: 'select', value: x.metric?.startsWith('min:') ? 'min' : 'did', onchange: follow, options: { did: 'How many times', min: 'Minutes' } }),
+    measure: cell({ key: 'measure', label: 'What counts?', type: 'select', value: x.metric?.startsWith('min:') ? 'min' : x.metric?.startsWith('did:') && (x.target !== 1 || x.at_most) ? 'did' : 'once', onchange: follow,
+      options: { once: 'Just that I did it', min: 'How long, in minutes', did: 'How many times a day' } }),
     dir: cell({ key: 'at_most', label: 'Goal', type: 'select', value: x.at_most ? '1' : '', half: true, options: { '': 'At least', 1: 'At most' } }),
     target: cell({ key: 'target', label: 'Per day', type: 'number', step: 'any', value: x.target, half: true }),
     unit: cell({ key: 'unit', label: 'Unit, for example pages', value: x.unit }),
@@ -207,7 +209,7 @@ export function habitForm(ctx, done, habit) {
   function update() {
     const kind = parts.kind.input.value, week = parts.freq.input.value === 'week';
     parts.metric.hidden = kind !== 'auto'; parts.measure.hidden = kind !== 'auto' || !workout(); parts.unit.hidden = kind !== 'count';
-    parts.dir.hidden = parts.target.hidden = kind === 'check';
+    parts.dir.hidden = parts.target.hidden = kind === 'check' || once();
     parts.target.firstChild.textContent = kind === 'auto' ? `Per day (${ctx.auto[metric()][1]})` : 'Per day';
     days.hidden = week; parts.per.hidden = !week;
   }
@@ -216,7 +218,7 @@ export function habitForm(ctx, done, habit) {
     parts: [parts.name, { key: 'icon', label: 'Emoji, optional', value: x.icon },
       parts.kind, parts.metric, parts.measure, parts.dir, parts.target, parts.unit, parts.freq, days, parts.per, how, slots, add, every, span, note],
     save: v => send(habit ? `habits/${x.id}` : 'habits', habit ? 'PUT' : 'POST', {
-      ...v, metric: metric(), weekdays, per_week: v.freq === 'week' ? v.per_week : null, at_most: !!v.at_most, remind: remind(),
+      ...v, metric: metric(), weekdays, per_week: v.freq === 'week' ? v.per_week : null, at_most: !!v.at_most && !once(), target: once() ? 1 : v.target, remind: remind(),
     }, 'Habit saved', done),
   }));
 }

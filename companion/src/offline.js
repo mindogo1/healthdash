@@ -394,7 +394,10 @@ export function withOutbox(d, queue, types) {
       const h = d.habits.find(q => q.id === +e.path.split('/')[1]);
       if (!h) continue;
       const was = h.done;
-      h.value = num(e.data.value); h.done = habitDone(h, h.value);
+      if (h.kind === 'auto') { // marked by hand: what the health data says stays
+        const own = habitDone(h, h.value);
+        h.marked = num(e.data.value) > 0 && !own; h.done = own || h.marked;
+      } else { h.value = num(e.data.value); h.done = habitDone(h, h.value); }
       const box = d.strip.find(q => q.day === d.day);
       if (box && !h.per_week && h.due) box.done += h.done - was;
       if (h.per_week) h.week_done += h.done - was;
@@ -417,5 +420,5 @@ export function blankDay(near, day, today) {
   }
   const sameWeek = shiftDay(day, -weekday(day)) === shiftDay(near.day, -weekday(near.day));
   return { day, today, strip, summary: { day, active_min: 0, workouts: 0 }, last: copy(near.last), activities: [], water: [], food: [], sleep: [],
-    habits: near.habits.map(h => ({ ...h, value: 0, done: false, due: !!h.per_week || !!(h.weekdays >> weekday(day) & 1), week_done: sameWeek ? h.week_done : 0 })) };
+    habits: near.habits.map(h => ({ ...h, value: 0, done: false, marked: false, due: !!h.per_week || !!(h.weekdays >> weekday(day) & 1), week_done: sameWeek ? h.week_done : 0 })) };
 }

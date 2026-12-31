@@ -807,8 +807,14 @@ def ui_app(phones_only=False):
     def edit_habit(hid):
         f = habit_fields(body())
         with db.tx() as con:
-            own_habit(con, hid)
+            old = own_habit(con, hid)
             con.execute(f"UPDATE habits SET {','.join(k + '=?' for k in f)} WHERE id=?", (*f.values(), hid))
+            # Days ticked off or counted before stay done when the habit becomes automatic, and the other way round.
+            if f["kind"] == "auto" and old["kind"] != "auto":
+                con.execute("UPDATE habit_logs SET hand=(value>0 AND CASE WHEN ? THEN value<=? ELSE value>=? END) "
+                            "WHERE habit_id=?", (old["at_most"], old["target"], old["target"], hid))
+            elif f["kind"] == "check" and old["kind"] == "auto":
+                con.execute("UPDATE habit_logs SET value=1 WHERE habit_id=? AND hand=1 AND value=0", (hid,))
         return jsonify(ok=True)
 
     @app.post("/api/habits/<int:hid>/archive")
@@ -843,8 +849,14 @@ def ui_app(phones_only=False):
         if day > clock.today():
             raise Bad("That day has not happened yet.")
         with db.tx() as con:
-            if own_habit(con, hid)["kind"] == "auto":
-                raise Bad("This habit fills itself in from your data.")
+            habit = own_habit(con, hid)
+            if habit["kind"] == "auto":
+                if habit["at_most"]:
+                    raise Bad("This habit fills itself in from your data.")
+                con.execute("INSERT INTO habit_logs (habit_id,day,value,hand,edited) VALUES (?,?,0,?,?) "
+                            "ON CONFLICT DO UPDATE SET hand=excluded.hand, value=CASE WHEN excluded.hand THEN value ELSE 0 END, "
+                            "edited=excluded.edited WHERE excluded.edited>=habit_logs.edited", (hid, day, int(value > 0), made_at()))
+                return jsonify(ok=True)
             # A cleared habit stays as 0, so that an older change from a phone does not bring it back.
             con.execute("INSERT INTO habit_logs (habit_id,day,value,edited) VALUES (?,?,?,?) "
                         "ON CONFLICT DO UPDATE SET value=excluded.value, edited=excluded.edited "

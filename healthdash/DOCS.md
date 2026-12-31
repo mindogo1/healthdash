@@ -22,7 +22,7 @@ two times. The HealthDash app for Android shows the reminders, on time and also 
 
 - They come only on the days of the habit, and stop for the day once it is done. A habit with a number of times a week
   is reminded of every day until that number is reached. A habit with "at most" as its goal is always reminded of.
-- Tick-off habits have a **Done** button on the reminder, small counts **+1**, and water **+250 ml**. The app passes
+- Tick-off habits and habits that follow a workout have a **Done** button on the reminder, small counts **+1**, and water **+250 ml**. The app passes
   this on to HealthDash the next time you open it.
 - The app learns of changes made elsewhere, in a browser or by your watch, only when it is opened.
 - If reminders stay away, open Android's settings for HealthDash, and set battery use to Unrestricted.

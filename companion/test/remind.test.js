@@ -28,6 +28,10 @@ test('buttons, and habits without reminders', () => {
   assert.equal(one({ kind: 'count', target: 30, unit: 'min' }).button, null);
   assert.equal(one({ kind: 'auto', metric: 'water_ml', unit: 'ml', target: 2000 }).button, '+250 ml');
   assert.equal(one({ kind: 'auto', metric: 'steps', unit: 'steps', target: 8000 }).button, null);
+  const stretch = o => one({ kind: 'auto', metric: 'did:stretching', unit: 'sessions', ...o });
+  assert.deepEqual([stretch().button, stretch().text, stretch().until], ['Done', 'Time for your habit', null]);
+  assert.equal(stretch({ marked: true }).until, '2026-12-29');
+  assert.equal(stretch({ metric: 'min:stretching', unit: 'min', target: 10 }).text, 'Goal: at least 10 min');
   assert.equal(plan([habit({ remind: null }), habit({ archived: 1 })], day([])).length, 0);
 });
 

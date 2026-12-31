@@ -31,14 +31,15 @@ async function syncNow() {
   return s;
 }
 
-function habitName(id) {
+function habitOf(id) {
   const list = JSON.parse(cache.get('habits') || '{}').data;
-  return (Array.isArray(list) ? list : list?.habits || []).find(x => x.id === id)?.name || 'Habit';
+  return (Array.isArray(list) ? list : list?.habits || []).find(x => x.id === id) || { name: 'Habit', kind: 'count' };
 }
 const WHAT = { water: d => `Water, ${d.ml} ml`, food: d => d.name, activities: d => d.title || 'Workout', body: () => 'Body measurements', sleep: () => 'Sleep' };
 function describe(e) {
   const kind = e.path.split('/')[0], when = e.data?.at || e.data?.end || e.data?.date;
-  const what = kind === 'habits' ? `${habitName(+e.path.split('/')[1])}: ${e.data.value}` : e.method === 'DELETE' ? `Delete ${{ water: 'water', food: 'food', activities: 'a workout', sleep: 'sleep' }[kind]}` : `${e.method === 'PUT' ? 'Edit: ' : ''}${WHAT[kind](e.data)}`;
+  const q = kind === 'habits' && habitOf(+e.path.split('/')[1]);
+  const what = q ? `${q.name}: ${q.kind === 'count' ? e.data.value : e.data.value ? 'done' : 'not done'}` : e.method === 'DELETE' ? `Delete ${{ water: 'water', food: 'food', activities: 'a workout', sleep: 'sleep' }[kind]}` : `${e.method === 'PUT' ? 'Edit: ' : ''}${WHAT[kind](e.data)}`;
   return [what, when ? (kind === 'habits' ? dayName(when) : new Date(when).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : clockTime(e.made / 1000)];
 }
 

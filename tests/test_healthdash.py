@@ -300,8 +300,39 @@ def test_automatic_habits_follow_data(user, api):
     habit(api, name="Steps", kind="auto", metric="steps", target=8000)
     send(user["id"], steps=[steps(9000, "2026-03-20T00:00:00+02:00", "2026-03-20T20:00:01.5+02:00")])
     h = only(api)
-    assert h["done"] and h["value"] == 9000
-    assert api.post(f"/api/habits/{h['id']}/log", json={"value": 1}).status_code == 400
+    assert h["done"] and h["value"] == 9000 and not h["marked"]
+
+
+def test_automatic_habit_can_be_marked_by_hand(user, api):
+    send(user["id"], exercise=[watch(71, "2026-03-19T07:00:00+02:00", "2026-03-19T07:15:00+02:00", "a", duration_seconds=900)])
+    hid = habit(api, name="Stretch", kind="auto", metric="min:stretching", target=10)
+    log(api, hid, "2026-03-20")
+    h = only(api)
+    assert (h["done"], h["marked"], h["value"], h["streak"], h["history"]["2026-03-20"]) == (True, True, 0, 2, [0, True])
+    d = api.get("/api/day?date=2026-03-20").get_json()
+    assert d["strip"][-1]["done"] == 1 and d["summary"]["active_min"] == 0  # a mark is not a workout
+    log(api, hid, "2026-03-20", value=0)
+    assert only(api)["done"] is False
+    # Marked, and then the watch turns out to have it after all.
+    log(api, hid, "2026-03-20")
+    send(user["id"], exercise=[watch(71, "2026-03-20T07:00:00+02:00", "2026-03-20T07:15:00+02:00", "b", duration_seconds=900)])
+    h = only(api)
+    assert h["done"] and not h["marked"] and h["value"] == 15
+
+
+def test_marks_survive_changing_how_a_habit_is_tracked(user, api):
+    send(user["id"], exercise=[watch(71, "2026-03-10T07:00:00+02:00", "2026-03-10T07:15:00+02:00", "a", duration_seconds=900)])
+    base = {"name": "Stretch", "weekdays": 127}
+    hid = habit(api, **base)
+    log(api, hid, "2026-03-19", "2026-03-20")
+    auto = {**base, "kind": "auto", "metric": "did:stretching", "target": 1}
+    assert api.put(f"/api/habits/{hid}", json=auto).status_code == 200
+    assert only(api)["streak"] == 2 and only(api)["marked"]
+    log(api, hid, "2026-03-18")
+    api.put(f"/api/habits/{hid}", json={**base, "kind": "check"})
+    assert only(api)["streak"] == 3 and only(api)["value"] == 1
+    api.put(f"/api/habits/{hid}", json={**auto, "at_most": True})
+    assert api.post(f"/api/habits/{hid}/log", json={"value": 1}).status_code == 400
 
 
 def test_habit_follows_one_kind_of_workout(user, api):

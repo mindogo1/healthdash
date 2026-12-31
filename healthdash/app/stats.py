@@ -163,9 +163,8 @@ def _done(h, value):
     return value >= h["target"] - 1e-9 and value > 0
 
 
-def _progress(h, values, today, start):
-    """Streaks and completion rate from {day: value}."""
-    done = {d for d, v in values.items() if _done(h, v)}
+def _progress(h, done, today, start):
+    """Streaks and completion rate from the days it was done."""
     first = max(min([h["created_day"], *done]), start)
     streak = best = 0
     if h["per_week"]:
@@ -216,12 +215,18 @@ def habits(con, uid, day, history=182, archived=False):
         else:
             values = {r["day"]: r["value"] for r in con.execute(
                 "SELECT day,value FROM habit_logs WHERE habit_id=? AND day>=? AND value!=0", (h["id"], start))}
+        by_hand = {r["day"] for r in con.execute(
+            "SELECT day FROM habit_logs WHERE habit_id=? AND day>=? AND hand=1", (h["id"], start))
+            } if h["kind"] == "auto" and not h["at_most"] else set()
+        done = {d for d, v in values.items() if _done(h, v)}
+        h["marked"] = day in by_hand - done  # done only because the person says so
+        done |= by_hand
         h["remind"] = json.loads(h["remind"]) if h["remind"] else None
         h["value"] = values.get(day) or 0
-        h["done"] = _done(h, h["value"])
+        h["done"] = day in done
         h["due"] = bool(h["per_week"]) or bool(h["weekdays"] >> clock.weekday(day) & 1)
-        h["history"] = {d: [round(v, 2), _done(h, v)] for d, v in values.items()}
-        h.update(_progress(h, {d: v for d, v in values.items() if d <= today}, today, start))
+        h["history"] = {d: [round(values.get(d) or 0, 2), d in done] for d in values.keys() | done}
+        h.update(_progress(h, {d for d in done if d <= today}, today, start))
     return rows
 
 

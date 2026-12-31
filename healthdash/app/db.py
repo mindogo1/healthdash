@@ -157,6 +157,10 @@ MIGRATIONS = [
     """
     ALTER TABLE habits ADD COLUMN remind TEXT;  -- json, see reminder() in web.py
     """,
+    # Automatic habits: 1 for a day marked as done by hand, whatever the health data says.
+    """
+    ALTER TABLE habit_logs ADD COLUMN hand INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 DEFAULTS = {

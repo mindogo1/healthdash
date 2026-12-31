@@ -11,11 +11,11 @@ export function plan(habits, day) {
     const now = day.habits.find(x => x.id === q.id) || q;
     // What was logged on the phone since the last sync is in the summary, but not yet in the automatic habit.
     const value = q.kind === 'auto' ? day.summary[q.metric] ?? now.value : now.value;
-    const done = !q.at_most && value > 0 && value >= q.target - 1e-9;
+    const done = !q.at_most && (now.marked || value > 0 && value >= q.target - 1e-9), workout = /^(did|min):/.test(q.metric), once = q.kind === 'check' || workout && q.target === 1 && q.unit === 'sessions';
     const until = q.at_most ? null : q.per_week && now.week_done >= q.per_week ? shiftDay(day.day, 6 - weekday(day.day)) : done ? day.day : null;
-    const tap = q.kind === 'check' ? 'check' : q.kind === 'count' && q.target <= 20 ? 'count' : q.metric === 'water_ml' ? 'water' : null;
+    const tap = q.kind === 'check' || workout && !q.at_most ? 'check' : q.kind === 'count' && q.target <= 20 ? 'count' : q.metric === 'water_ml' ? 'water' : null;
     return { id: q.id, title: `${q.icon || ''} ${q.name}`.trim(), days: q.per_week ? 127 : q.weekdays, at: minutes(q.remind), until, tap,
-      text: q.kind === 'check' ? 'Time for your habit' : `Goal: ${q.at_most ? 'at most' : 'at least'} ${num(q.target)} ${q.unit || ''}`.trim(),
+      text: once ? 'Time for your habit' : `Goal: ${q.at_most ? 'at most' : 'at least'} ${num(q.target)} ${q.unit || ''}`.trim(),
       button: { check: 'Done', count: `+1 ${q.unit || ''}`.trim(), water: `+${DRINK} ml` }[tap] || null };
   });
 }
